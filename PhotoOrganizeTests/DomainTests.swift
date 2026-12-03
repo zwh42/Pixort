@@ -1,0 +1,302 @@
+import Foundation
+import XCTest
+@testable import PhotoOrganize
+
+final class DomainTests: XCTestCase {
+    private var utcCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }
+
+    private func date(
+        _ day: Int,
+        hour: Int = 0,
+        minute: Int = 0,
+        second: Int = 0,
+        calendar: Calendar? = nil
+    ) -> Date {
+        date(2026, 9, day, hour: hour, minute: minute, second: second, calendar: calendar)
+    }
+
+    private func date(
+        _ year: Int,
+        _ month: Int,
+        _ day: Int,
+        hour: Int = 0,
+        minute: Int = 0,
+        second: Int = 0,
+        calendar: Calendar? = nil
+    ) -> Date {
+        let calendar = calendar ?? utcCalendar
+        return calendar.date(from: DateComponents(
+            year: year, month: month, day: day,
+            hour: hour, minute: minute, second: second
+        ))!
+    }
+
+    private func photo(
+        _ id: String,
+        at date: Date? = nil,
+        latitude: Double? = nil,
+        longitude: Double? = nil
+    ) -> PhotoItem {
+        PhotoItem(id: id, createdAt: date, latitude: latitude, longitude: longitude)
+    }
+
+    private func session(_ ids: [String] = ["a", "b", "c", "d"]) -> OrganizeSession {
+        OrganizeSession(source: .demo, mode: .swipe, scope: PhotoScope(), photoIDs: ids)
+    }
+
+    func testDateRangeIncludesBothCalendarDaysAndExcludesNextMidnight() {
+        let scope = PhotoScope(startDate: date(1, hour: 15), endDate: date(3, hour: 9))
+
+        XCTAssertTrue(scope.contains(photo("start", at: date(1)), groups: [], calendar: utcCalendar))
+        XCTAssertTrue(scope.contains(photo("end", at: date(3, hour: 23, minute: 59, second: 59)), groups: [], calendar: utcCalendar))
+        XCTAssertFalse(scope.contains(photo("before", at: date(2026, 8, 31, hour: 23, minute: 59, second: 59)), groups: [], calendar: utcCalendar))
+        XCTAssertFalse(scope.contains(photo("after", at: date(4)), groups: [], calendar: utcCalendar))
+        XCTAssertFalse(scope.contains(photo("unknown-date"), groups: [], calendar: utcCalendar))
+    }
+
+    func testEndDateUsesCalendarDayAcrossDaylightSavingChange() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let scope = PhotoScope(endDate: date(2026, 11, 1, calendar: calendar))
+
+        XCTAssertTrue(scope.contains(
+            photo("last-hour-of-25-hour-day", at: date(2026, 11, 1, hour: 23, minute: 30, calendar: calendar)),
+            groups: [], calendar: calendar
+        ))
+        XCTAssertFalse(scope.contains(
+            photo("following-day", at: date(2026, 11, 2, calendar: calendar)),
+            groups: [], calendar: calendar
+        ))
+    }
+
+    func testMissingDateIsAllowedWhenThereIsNoDateFilter() {
+        XCTAssertTrue(PhotoScope().contains(photo("unknown-date"), groups: [], calendar: utcCalendar))
+    }
+
+    func testRadiusAndUnknownLocationRemainIndependentChoices() {
+        var location = GeographicScope(latitude: 0, longitude: 0, radiusKM: 2)
+        let center = photo("center", latitude: 0, longitude: 0)
+        let nearby = photo("nearby", latitude: 0, longitude: 0.005)
+        let outside = photo("outside", latitude: 0, longitude: 1)
+        let unknown = photo("unknown")
+
+        XCTAssertTrue(location.contains(center))
+        XCTAssertTrue(location.contains(nearby))
+        XCTAssertFalse(location.contains(outside))
+        XCTAssertFalse(location.contains(unknown))
+
+        location.includesUnknown = true
+        XCTAssertTrue(location.contains(unknown))
+        XCTAssertFalse(location.contains(outside), "Including unknown positions must not include known positions outside the radius.")
+    }
+
+    func testDateLocationAndCategoryAreAnIntersectionIncludingUnknownLocation() {
+        let location = GeographicScope(latitude: 0, longitude: 0, radiusKM: 2, includesUnknown: true)
+        let scope = PhotoScope(category: .screenshots, startDate: date(1), endDate: date(3), location: location)
+        var inside = photo("inside", at: date(2), latitude: 0, longitude: 0)
+        inside.isScreenshot = true
+        var unknownLocation = photo("unknown-location", at: date(2))
+        unknownLocation.isScreenshot = true
+        var wrongDate = photo("wrong-date", at: date(4))
+        wrongDate.isScreenshot = true
+        var wrongLocation = photo("wrong-location", at: date(2), latitude: 0, longitude: 1)
+        wrongLocation.isScreenshot = true
+        let wrongCategory = photo("wrong-category", at: date(2), latitude: 0, longitude: 0)
+
+        XCTAssertTrue(scope.contains(inside, groups: [], calendar: utcCalendar))
+        XCTAssertTrue(scope.contains(unknownLocation, groups: [], calendar: utcCalendar))
+        XCTAssertFalse(scope.contains(wrongDate, groups: [], calendar: utcCalendar))
+        XCTAssertFalse(scope.contains(wrongLocation, groups: [], calendar: utcCalendar))
+        XCTAssertFalse(scope.contains(wrongCategory, groups: [], calendar: utcCalendar))
+    }
+
+    func testGroupWithOnlyOneMemberInsideScopeIsNotShown() {
+        let items = [
+            photo("orphan", latitude: 0, longitude: 0),
+            photo("outside", latitude: 0, longitude: 1),
+            photo("pair-a", latitude: 0, longitude: 0),
+            photo("pair-b", latitude: 0, longitude: 0.005),
+            photo("similar-a", latitude: 0, longitude: 0),
+            photo("similar-b", latitude: 0, longitude: 0)
+        ]
+        let groups = [
+            PhotoGroup(id: "cross-boundary", kind: .duplicate, memberIDs: ["orphan", "outside"], suggestedKeepID: "outside", reason: "Higher resolution"),
+            PhotoGroup(id: "inside-pair", kind: .duplicate, memberIDs: ["pair-a", "pair-b"], suggestedKeepID: "pair-a", reason: "Favorite"),
+            PhotoGroup(id: "similar", kind: .similar, memberIDs: ["similar-a", "similar-b"], suggestedKeepID: "similar-a", reason: "Similar composition")
+        ]
+        let scope = PhotoScope(category: .duplicates, location: GeographicScope(latitude: 0, longitude: 0, radiusKM: 2))
+
+        XCTAssertEqual(scope.filtered(items, groups: groups).map(\.id), ["pair-a", "pair-b"])
+
+        var similarScope = scope
+        similarScope.category = .similar
+        XCTAssertEqual(similarScope.filtered(items, groups: groups).map(\.id), ["similar-a", "similar-b"])
+    }
+
+    func testMediaCategoriesCanOverlapWithoutChangingPhotoIdentity() {
+        var live = photo("live")
+        live.isLive = true
+        let other = photo("other")
+        let groups = [PhotoGroup(id: "similar", kind: .similar, memberIDs: ["live", "other"], suggestedKeepID: "live", reason: "Contains motion")]
+
+        XCTAssertEqual(PhotoScope(category: .live).filtered([live, other], groups: groups).map(\.id), ["live"])
+        XCTAssertEqual(PhotoScope(category: .similar).filtered([live, other], groups: groups).map(\.id), ["live", "other"])
+        XCTAssertEqual(PhotoScope(category: .all).filtered([live, other], groups: groups).count, 2)
+    }
+
+    func testDecisionsCannotEscapeSessionScopeOrChangeDeletedAssets() {
+        var task = session(["a", "b"])
+        task.setDecision(.delete, for: ["a", "outside", "a"])
+        XCTAssertEqual(task.pendingIDs, ["a"])
+        XCTAssertNil(task.decisions["outside"])
+
+        task.recordDeleted(["a"])
+        task.setDecision(.keep, for: ["a", "outside", "b"])
+        XCTAssertNil(task.decisions["a"])
+        XCTAssertNil(task.decisions["outside"])
+        XCTAssertEqual(task.decisions["b"], .keep)
+        XCTAssertEqual(task.deletedIDs, Set(["a"]))
+    }
+
+    func testUndoRestoresAllPreviousChoicesInOneBatch() {
+        var task = session()
+        task.setDecision(.keep, for: ["a"])
+        task.setDecision(.later, for: ["b"])
+        task.setDecision(.delete, for: ["a", "b", "c", "c", "outside"])
+
+        XCTAssertEqual(task.pendingIDs, ["a", "b", "c"])
+        task.undo()
+
+        XCTAssertEqual(task.decisions["a"], .keep)
+        XCTAssertEqual(task.decisions["b"], .later)
+        XCTAssertNil(task.decisions["c"])
+        XCTAssertNil(task.decisions["outside"])
+        XCTAssertTrue(task.pendingIDs.isEmpty)
+        XCTAssertEqual(task.remainingIDs, ["c", "d"])
+    }
+
+    func testNoOpSelectionDoesNotConsumeUndoAndDeselectionIsUndoable() {
+        var task = session(["a"])
+        task.setDecision(.delete, for: ["a"])
+        task.setDecision(.delete, for: ["a", "outside"])
+        task.undo()
+        XCTAssertNil(task.decisions["a"])
+
+        task.setDecision(.delete, for: ["a"])
+        task.setDecision(nil, for: ["a"])
+        XCTAssertTrue(task.pendingIDs.isEmpty)
+        task.undo()
+        XCTAssertEqual(task.pendingIDs, ["a"])
+    }
+
+    func testDeletedResultsOnlyApplyToPendingAssetsAndDoNotDeleteOtherChoices() {
+        var task = session(["pending-a", "pending-b", "keep", "later", "unreviewed"])
+        task.setDecision(.delete, for: ["pending-a", "pending-b"])
+        task.setDecision(.keep, for: ["keep"])
+        task.setDecision(.later, for: ["later"])
+
+        task.recordDeleted(["pending-a", "keep", "later", "unreviewed", "outside"])
+
+        XCTAssertEqual(task.deletedIDs, Set(["pending-a"]))
+        XCTAssertEqual(task.pendingIDs, ["pending-b"])
+        XCTAssertEqual(task.decisions["keep"], .keep)
+        XCTAssertEqual(task.laterIDs, ["later"])
+        XCTAssertEqual(task.remainingIDs, ["unreviewed"])
+        XCTAssertEqual(task.decidedCount, 3, "Only kept, pending-delete, and successfully deleted items count as decided.")
+        task.undo()
+        XCTAssertEqual(task.deletedIDs, Set(["pending-a"]), "Undo must never resurrect a successfully deleted item.")
+    }
+
+    func testExcludeDeletedFromOtherTasksRemovesCrossTaskDeletedGhostAssets() {
+        var task = session(["keep", "later", "unreviewed", "other"])
+        task.setDecision(.keep, for: ["keep"])
+        task.setDecision(.later, for: ["later"])
+
+        task.excludeDeletedFromOtherTasks(["later", "unreviewed", "outside"])
+
+        XCTAssertEqual(task.deletedIDs, Set(["later", "unreviewed"]))
+        XCTAssertNil(task.decisions["later"])
+        XCTAssertEqual(task.decisions["keep"], .keep)
+        XCTAssertEqual(task.remainingIDs, ["other"])
+        XCTAssertTrue(task.laterIDs.isEmpty)
+    }
+
+    func testLaterIsNeitherUnreviewedNorACompletedDecision() {
+        var task = session(["keep", "pending", "later", "unreviewed"])
+        task.setDecision(.keep, for: ["keep"])
+        task.setDecision(.delete, for: ["pending"])
+        task.setDecision(.later, for: ["later"])
+
+        XCTAssertEqual(task.decidedCount, 2)
+        XCTAssertEqual(task.remainingIDs, ["unreviewed"])
+        XCTAssertEqual(task.laterIDs, ["later"])
+        XCTAssertEqual(task.pendingIDs, ["pending"])
+    }
+
+    func testCodableRoundTripPreservesScopeProgressAndUsableUndo() throws {
+        let scope = PhotoScope(
+            category: .similar,
+            startDate: date(1),
+            endDate: date(3),
+            location: GeographicScope(latitude: 30.25, longitude: 120.15, radiusKM: 8, name: "西湖", includesUnknown: true)
+        )
+        var task = OrganizeSession(source: .system, mode: .swipe, scope: scope, photoIDs: ["a", "b", "c", "d", "e"])
+        task.createdAt = date(4, hour: 12)
+        task.setDecision(.delete, for: ["a"])
+        task.recordDeleted(["a"])
+        task.setDecision(.keep, for: ["b"])
+        task.setDecision(.delete, for: ["c"])
+        task.setDecision(.later, for: ["d"])
+        task.mode = .batch
+        task.lastResult = "有 1 项待重试"
+
+        let data = try JSONEncoder().encode(task)
+        var restored = try JSONDecoder().decode(OrganizeSession.self, from: data)
+
+        XCTAssertEqual(restored.id, task.id)
+        XCTAssertEqual(restored.source, .system)
+        XCTAssertEqual(restored.mode, .batch)
+        XCTAssertEqual(restored.scope, scope)
+        XCTAssertEqual(restored.photoIDs, task.photoIDs)
+        XCTAssertEqual(restored.createdAt, task.createdAt)
+        XCTAssertEqual(restored.decisions, task.decisions)
+        XCTAssertEqual(restored.deletedIDs, Set(["a"]))
+        XCTAssertEqual(restored.lastResult, task.lastResult)
+        XCTAssertEqual(restored.pendingIDs, ["c"])
+        XCTAssertEqual(restored.laterIDs, ["d"])
+        XCTAssertEqual(restored.remainingIDs, ["e"])
+
+        restored.undo()
+        XCTAssertNil(restored.decisions["d"])
+        XCTAssertEqual(restored.decisions["b"], .keep)
+        XCTAssertEqual(restored.pendingIDs, ["c"])
+        XCTAssertEqual(restored.remainingIDs, ["d", "e"])
+        XCTAssertEqual(restored.deletedIDs, Set(["a"]))
+    }
+
+    func testPhotoStorageEstimatorAndMemoryThrowback() {
+        var shot = PhotoItem(id: "s", pixelWidth: 1170, pixelHeight: 2532, isScreenshot: true)
+        var live = PhotoItem(id: "l", pixelWidth: 4032, pixelHeight: 3024, isLive: true)
+        var video = PhotoItem(id: "v", pixelWidth: 1920, pixelHeight: 1080, isVideo: true)
+        XCTAssertGreaterThan(PhotoStorageEstimator.estimatedBytes(for: shot), 100_000)
+        XCTAssertGreaterThan(PhotoStorageEstimator.estimatedBytes(for: live), PhotoStorageEstimator.estimatedBytes(for: shot))
+        XCTAssertGreaterThan(PhotoStorageEstimator.estimatedBytes(for: video), PhotoStorageEstimator.estimatedBytes(for: live))
+        XCTAssertTrue(PhotoStorageEstimator.formatted(0) == "0 MB")
+        XCTAssertFalse(PhotoStorageEstimator.formatted(52_000_000).isEmpty)
+
+        // Throwback prefers exact calendar month/day from prior years and ignores already handled assets.
+        let now = date(2026, 11, 26, hour: 12)
+        shot.createdAt = date(2024, 11, 26, hour: 9)
+        live.createdAt = date(2024, 11, 26, hour: 14)
+        video.createdAt = date(2026, 11, 26, hour: 10) // same year should not qualify
+        let throwback = PhotoJoyInsights.throwback(in: [shot, live, video], handled: [], now: now, calendar: utcCalendar)
+        XCTAssertEqual(throwback?.yearsAgo, 2)
+        XCTAssertEqual(throwback?.photos.map(\.id), ["s", "l"])
+        let afterHandled = PhotoJoyInsights.throwback(in: [shot, live, video], handled: ["s", "l"], now: now, calendar: utcCalendar)
+        XCTAssertNil(afterHandled)
+    }
+}

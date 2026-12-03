@@ -1,0 +1,231 @@
+import SwiftUI
+
+struct OrganizeProgressView: View {
+    let mode: OrganizeMode
+    var onStart: () -> Void
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let months = store.monthProgress
+        let overview = PhotoJoyInsights.overview(months: months, history: store.history, source: store.source)
+        List {
+            Group {
+                if overview.totalPhotos > 0 {
+                    Section {
+                        HStack(spacing: 16) {
+                            ZStack {
+                                KachaProgressRing(fraction: overview.fraction, tint: KachaPalette.accent,
+                                                  track: KachaPalette.surface, lineWidth: 6)
+                                    .frame(width: 64, height: 64)
+                                Text(overview.fraction.formatted(.percent.precision(.fractionLength(0)).locale(AppLanguage.shared.locale)))
+                                    .font(.footnote.weight(.bold)).fontDesign(.rounded).monospacedDigit()
+                                    .foregroundStyle(KachaPalette.ink)
+                            }
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(L("总整理进度"))
+                                    .font(KachaTypography.heading(size: 14, relativeTo: .caption, fallback: .caption.weight(.semibold)))
+                                    .foregroundStyle(KachaPalette.secondary)
+                                Text(L("已完成 %@ / %@ 个月", String(overview.completedMonths), String(overview.totalMonths)))
+                                    .font(.headline.weight(.bold)).fontDesign(.rounded)
+                                HStack(spacing: 8) {
+                                    Text(L("已整理 %@ 张", String(overview.decidedCount)))
+                                        .font(.caption.weight(.medium)).monospacedDigit()
+                                        .foregroundStyle(KachaPalette.accent)
+                                    if overview.estimatedFreedBytes > 0 {
+                                        Text("· " + L("累计约释放 %@", PhotoStorageEstimator.formatted(overview.estimatedFreedBytes)))
+                                            .font(.caption.weight(.medium)).monospacedDigit()
+                                            .foregroundStyle(KachaPalette.warm)
+                                    }
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 6)
+                        Text(L("保留、待删和已确认删除计入进度；稍后单独保存。这里只统计当前可访问、未保护的照片及本 App 已确认删除的记录。"))
+                            .font(.footnote).foregroundStyle(KachaPalette.secondary)
+                    }
+                } else {
+                    Section {
+                        Text(L("每次决定都会保存，全部保留也算完成。"))
+                        Text(L("保留、待删和已确认删除计入进度；稍后单独保存。这里只统计当前可访问、未保护的照片及本 App 已确认删除的记录。"))
+                            .font(.footnote).foregroundStyle(KachaPalette.secondary)
+                    }
+                }
+                if !store.pendingReviews.isEmpty {
+                    Section {
+                        NavigationLink { ReviewView(global: true) } label: {
+                            Label(L("待删与稍后 %@ 项", String(store.pendingReviews.count)), systemImage: "tray.full.fill")
+                        }.accessibilityIdentifier("history.pending")
+                    }
+                }
+                Section(L("月份进度")) {
+                    ForEach(months) { month in
+                        NavigationLink {
+                            MonthHistoryView(month: month, mode: mode, onStart: onStart)
+                        } label: { MonthProgressRow(month: month) }
+                        .accessibilityIdentifier("history.month.\(month.id)")
+                    }
+                    if months.isEmpty {
+                        Text(L("还没有可统计的照片")).foregroundStyle(KachaPalette.secondary)
+                    }
+                }
+            }.listRowBackground(KachaPalette.glassRow)
+        }.kachaList()
+            .navigationTitle(L("月份进度与历史")).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct MonthProgressRow: View {
+    let month: MonthProgress
+    private var fraction: Double { Double(month.decided) / Double(max(1, month.total)) }
+    private var completed: Bool { month.unreviewed == 0 && month.total > 0 }
+    private var percentText: String {
+        fraction.formatted(.percent.precision(.fractionLength(0)).locale(AppLanguage.shared.locale))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(month.title).font(.headline)
+                if completed {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.seal.fill")
+                        Text(L("已打卡"))
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(KachaPalette.warm)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(KachaPalette.warmSoft, in: Capsule(style: .continuous))
+                }
+                Spacer(minLength: 8)
+                Text(percentText)
+                    .font(.subheadline.weight(.bold)).fontDesign(.rounded).monospacedDigit()
+                    .foregroundStyle(completed ? KachaPalette.warm : KachaPalette.accent)
+            }
+            KachaProgressBar(value: Double(month.decided), total: Double(max(1, month.total)),
+                             tint: completed ? KachaPalette.warm : KachaPalette.accent, height: 6)
+                .accessibilityLabel(L("月份进度"))
+            HStack {
+                Text(L("已决定 %@ / %@", String(month.decided), String(month.total)))
+                    .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(KachaPalette.ink)
+                Spacer(minLength: 8)
+                Text(L("未整理 %@ · 稍后 %@ · 已确认删除 %@", String(month.unreviewed), String(month.later), String(month.deleted)))
+                    .font(.caption).monospacedDigit().foregroundStyle(KachaPalette.secondary)
+            }
+        }.padding(.vertical, 6).accessibilityElement(children: .combine)
+    }
+}
+
+private struct MonthHistoryView: View {
+    let month: MonthProgress
+    let mode: OrganizeMode
+    var onStart: () -> Void
+    @Environment(AppStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var replacing = false
+    @State private var revisiting: PhotoHistoryRecord?
+    @State private var detail: PhotoItem?
+
+    private func belongs(_ photo: PhotoItem) -> Bool {
+        month.contains(photo)
+    }
+    private var records: [PhotoHistoryRecord] {
+        store.history.items(for: store.source).filter {
+            belongs($0.photo) && !store.isProtected($0.photo.id)
+                && ($0.status == .deleted || store.photo($0.photo.id) != nil)
+        }
+    }
+    private var currentMonth: MonthProgress { store.monthProgress.first { $0.id == month.id } ?? month }
+    private var scope: PhotoScope {
+        guard let start = month.start else { return PhotoScope() }
+        return RoundPlanner.monthScope(PhotoScope(), now: start)
+    }
+
+    var body: some View {
+        List {
+            Group {
+                Section { MonthProgressRow(month: currentMonth) }
+                if month.start != nil {
+                    Section {
+                        Button {
+                            if store.session != nil { replacing = true } else { begin() }
+                        } label: { Text(L("随机整理这个月20张")) }
+                            .disabled(currentMonth.unreviewed == 0 || store.loading)
+                            .accessibilityIdentifier("history.startMonth")
+                    }
+                }
+                Section(L("已保存的决定")) {
+                    if records.isEmpty { Text(L("这个月还没有决定记录")).foregroundStyle(KachaPalette.secondary) }
+                    ForEach(records) { record in
+                        (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                         : AnyLayout(HStackLayout(spacing: 12))) {
+                            if let photo = store.photo(record.photo.id) {
+                                Button { detail = photo } label: {
+                                    PhotoImage(photo: photo).frame(width: 60, height: 60)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(KachaPalette.hairline, lineWidth: 0.5)
+                                        }
+                                }.buttonStyle(.plain).accessibilityLabel(L("查看详情"))
+                            } else {
+                                Image(systemName: "photo").frame(width: 60, height: 60).foregroundStyle(.secondary)
+                                    .background(KachaPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(record.status.title)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(statusForeground(record.status))
+                                    .padding(.horizontal, 8).padding(.vertical, 3)
+                                    .background(statusBackground(record.status), in: Capsule(style: .continuous))
+                                Text(LDate(record.photo.createdAt ?? record.updatedAt)).font(.caption).foregroundStyle(KachaPalette.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            if store.photo(record.photo.id) != nil && (record.status == .keep || record.status == .deleted) {
+                                Button(L("重新整理")) { revisiting = record }
+                                    .buttonStyle(.borderless).font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                                    .accessibilityIdentifier("history.revisit.\(record.photo.id)")
+                            } else if record.status == .pendingDeletion || record.status == .later {
+                                NavigationLink { ReviewView(global: true) } label: { Text(L("待复核")) }
+                                    .font(.subheadline).frame(minHeight: 44)
+                            }
+                        }.padding(.vertical, 4)
+                    }
+                }
+            }.listRowBackground(KachaPalette.glassRow)
+        }.kachaList()
+            .navigationTitle(month.title).navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $detail) { PhotoDetailView(photo: $0) }
+            .confirmationDialog(L("开始新的整理？"), isPresented: $replacing, titleVisibility: .visible) {
+                Button(L("替换上次任务")) { begin() }
+                Button(L("取消"), role: .cancel) {}
+            } message: { Text(L("将进入新的整理范围。之前的待删和稍后项目会保留在首页待复核清单，不会删除系统照片。")) }
+            .alert(L("将这张照片放回未整理？"), isPresented: Binding(get: { revisiting != nil }, set: { if !$0 { revisiting = nil } }), presenting: revisiting) { record in
+                Button(L("重新整理")) { store.revisitHistory(record.photo.id); revisiting = nil }
+                Button(L("取消"), role: .cancel) { revisiting = nil }
+            } message: { _ in Text(L("只清除本 App 的这次决定，不会删除照片，也不会清空待复核清单。")) }
+            .disabled(store.deleting)
+    }
+
+    private func statusForeground(_ status: PhotoHistoryStatus) -> Color {
+        switch status {
+        case .keep: KachaPalette.accent
+        case .pendingDeletion: KachaPalette.danger
+        case .later, .deleted: KachaPalette.secondary
+        }
+    }
+
+    private func statusBackground(_ status: PhotoHistoryStatus) -> Color {
+        switch status {
+        case .keep: KachaPalette.accentSoft
+        case .pendingDeletion: KachaPalette.dangerSoft
+        case .later, .deleted: KachaPalette.surface
+        }
+    }
+
+    private func begin() {
+        // A selected historical month is a fixed range, not the current month preset.
+        let plan = store.roundPlan(scope: scope, preset: .randomTwenty)
+        if !plan.photoIDs.isEmpty, store.startSession(mode: mode, scope: scope, preset: .randomTwenty) { onStart() }
+    }
+}

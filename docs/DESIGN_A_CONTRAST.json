@@ -1,0 +1,86 @@
+[
+  {
+    "appearance": "light",
+    "foreground": "ink",
+    "background": "canvas",
+    "ratio": 15.09
+  },
+  {
+    "appearance": "light",
+    "foreground": "secondary",
+    "background": "canvas",
+    "ratio": 5.64
+  },
+  {
+    "appearance": "light",
+    "foreground": "secondary",
+    "background": "surface",
+    "ratio": 5.16
+  },
+  {
+    "appearance": "light",
+    "foreground": "accent",
+    "background": "canvas",
+    "ratio": 11.64
+  },
+  {
+    "appearance": "light",
+    "foreground": "onAccent",
+    "background": "accent",
+    "ratio": 11.64
+  },
+  {
+    "appearance": "light",
+    "foreground": "white",
+    "background": "dangerFill",
+    "ratio": 6.35
+  },
+  {
+    "appearance": "light",
+    "foreground": "white",
+    "background": "actionFill",
+    "ratio": 11.64
+  },
+  {
+    "appearance": "dark",
+    "foreground": "ink",
+    "background": "canvas",
+    "ratio": 15.17
+  },
+  {
+    "appearance": "dark",
+    "foreground": "secondary",
+    "background": "canvas",
+    "ratio": 9.13
+  },
+  {
+    "appearance": "dark",
+    "foreground": "secondary",
+    "background": "surface",
+    "ratio": 7.56
+  },
+  {
+    "appearance": "dark",
+    "foreground": "accent",
+    "background": "canvas",
+    "ratio": 13.22
+  },
+  {
+    "appearance": "dark",
+    "foreground": "onAccent",
+    "background": "accent",
+    "ratio": 11.32
+  },
+  {
+    "appearance": "dark",
+    "foreground": "white",
+    "background": "dangerFill",
+    "ratio": 5.77
+  },
+  {
+    "appearance": "dark",
+    "foreground": "white",
+    "background": "actionFill",
+    "ratio": 8.41
+  }
+]

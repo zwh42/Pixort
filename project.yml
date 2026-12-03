@@ -1,0 +1,73 @@
+name: PhotoOrganize
+options:
+  developmentLanguage: en
+  knownRegions: [en, zh-Hans]
+  bundleIdPrefix: com.photoorganize
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  PhotoOrganize:
+    type: application
+    platform: iOS
+    sources:
+      - path: PhotoOrganize
+    info:
+      path: PhotoOrganize/App/Info.plist
+      properties:
+        BGTaskSchedulerPermittedIdentifiers: [com.photoorganize.prototype.photo-analysis]
+        UIBackgroundModes: [processing]
+        UIAppFonts: [SourceHanSerifCN-Regular.otf]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.photoorganize.prototype
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Pixort
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: 选择照片范围、比较重复与相似照片，并在你确认后整理相册。
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_PHPhotoLibraryPreventAutomaticLimitedAccessAlert: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        MARKETING_VERSION: "0.52"
+        CURRENT_PROJECT_VERSION: "16"
+  PhotoOrganizeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [PhotoOrganizeTests]
+    dependencies:
+      - target: PhotoOrganize
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+  PhotoOrganizeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PhotoOrganizeUITests]
+    dependencies:
+      - target: PhotoOrganize
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  PhotoOrganize:
+    build:
+      targets:
+        PhotoOrganize: all
+    test:
+      targets:
+        - PhotoOrganizeTests
+        - PhotoOrganizeUITests

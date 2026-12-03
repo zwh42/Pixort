@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>operatorName</key><string>Wenhao Zhao</string>
+    <key>supportEmail</key><string>zhaowh1987@gmail.com</string>
+    <key>supportURL</key><string>https://kacha-photo-support.zwh42.chatgpt.site/support.html</string>
+    <key>supportInformationURL</key><string>https://api.kachaapp.cn/v1/support.json</string>
+    <key>privacyPolicyURL</key><string>https://kacha-photo-support.zwh42.chatgpt.site/privacy-en.html</string>
+    <key>icpFilingNumber</key><string>粤ICP备2025443587号-2A</string>
+</dict>
+</plist>

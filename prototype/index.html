@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light dark">
+  <title>Pixort 图甄 · 留下喜欢的</title>
+  <script src="appearance.js?v=159b05dbaf5c"></script>
+  <link rel="stylesheet" href="styles.css?v=159b05dbaf5c">
+</head>
+<body>
+  <main id="app" class="app"></main>
+  <dialog id="dialog" aria-modal="true"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script>
+    let preference='system';
+    try { preference=localStorage.getItem('kacha.language')||'system'; } catch(e) {}
+    window.KACHA_CHOICE=preference;
+    window.KACHA_LOCALE=preference==='zh'||preference==='system'&&navigator.language.startsWith('zh')?'zh':'en';
+    document.documentElement.lang=window.KACHA_LOCALE==='zh'?'zh-CN':'en';
+    document.title=window.KACHA_LOCALE==='zh'?'Pixort 图甄 · 留下喜欢的':'Pixort · Keep what you love';
+    const script=document.createElement('script');script.src='app.'+window.KACHA_LOCALE+'.js?v=159b05dbaf5c';document.body.appendChild(script);
+  </script>
+</body>
+</html>

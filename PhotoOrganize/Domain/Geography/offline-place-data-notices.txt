@@ -1,0 +1,44 @@
+离线地名数据 / Offline place data
+
+中国省市边界来自 cn-atlas 0.1.2，作者 Amll。
+China province and city boundaries: cn-atlas 0.1.2, author Amll.
+https://github.com/BarbarossaWang/cn-atlas
+Pinned revision: 6e83a19923e39f2c0e58a0a7ad29b349b2a71b9f
+Upstream package.json declares: ISC.
+
+Source boundaries: CTAmap / ruiduobao/shengshixian.com, 2023 edition.
+https://github.com/ruiduobao/shengshixian.com
+Rui Cheng, CTAmap: A Long-term Series of Provincial, Municipal and County Administrative Division Dataset.
+
+本 App 仅用于照片坐标对应的地名筛选，不展示地图。数据包含简化边界，不能作为精确测绘或当前行政区划认定依据。
+This app uses the data for photo place filtering, without displaying a map. Simplified boundaries are not suitable for precise surveying or establishing current administrative boundaries.
+
+Modifications: converted GeoJSON to indexed polygons, rounded coordinates to 5 decimal places, excluded directly administered counties from the city layer. Geographic coordinates are longitude/latitude. Reproducible source and hash manifest: research/offline-places/manifest.json.
+
+ISC (standard license text; author as declared by upstream: Amll)
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+Upstream repository license (verbatim):
+
+MIT License
+
+Copyright (c) 2019-present gaoyi(Evan) Xu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
