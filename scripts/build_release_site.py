@@ -57,5 +57,5 @@ Protection excludes photos from cleaning inside Pixort. It is not encryption or 
 请说明 App 版本、iOS 版本及复现步骤，不必发送私密照片。
 Include the app version, iOS version and steps to reproduce. Do not include private photos.'''
 (OUT / 'support.html').write_text(page('zh-Hans', '帮助与支持 / Help & Support', ''.join('<p>'+escape(p)+'</p>' for p in support.split('\n\n'))))
-(OUT / 'index.html').write_text(page('zh-Hans', '图甄，留下喜欢的。', '<p>Keep what you love.</p><p>本机相册整理，支持滑动、批量选择与删除前复核。<br>On-device photo organizing with swipe, bulk selection and review before deletion.</p><p><a href="support.html">帮助与支持 / Help & Support</a></p>'))
+(OUT / 'index.html').write_text(page('zh-Hans', '图甄，留下喜欢的。', '<p>Keep what you love.</p><p>用地点、设备、时间和照片内容选择整理范围。逐张右滑保留，左滑放入待删清单。删除前，你可以再次查看并确认。</p><p>Choose photos by place, camera, date and content. Swipe right to keep a photo or left to mark it for removal. Review your choices before confirming deletion.</p><p><a href="support.html">帮助与支持 / Help & Support</a></p>'))
 print(OUT)

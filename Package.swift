@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "PhotoOrganizeCore",
     defaultLocalization: "en",
-    platforms: [.iOS("18.0"), .macOS(.v14)],
+    platforms: [.iOS("27.0"), .macOS(.v14)],
     products: [.library(name: "PhotoOrganizeCore", targets: ["PhotoOrganize"])],
     targets: [
         .target(name: "PhotoOrganize", path: "PhotoOrganize/Domain", resources: [.process("Localization"), .process("Geography")]),

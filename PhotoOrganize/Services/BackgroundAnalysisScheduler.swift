@@ -61,7 +61,7 @@ final class BackgroundAnalysisScheduler {
         let request = BGProcessingTaskRequest(identifier: Self.identifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         request.requiresNetworkConnectivity = false
-        request.requiresExternalPower = false
+        request.requiresExternalPower = true
         do { try BGTaskScheduler.shared.submit(request) }
         catch { logger.debug("Unable to schedule photo analysis: \(error.localizedDescription, privacy: .public)") }
     }

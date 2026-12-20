@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>图甄 · 相似照片比较原型</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="interaction.js" defer></script>
+</head>
+<body>
+  <main>
+    <section id="compare" aria-labelledby="group-title">
+      <nav>
+        <button class="plain" id="list">‹ 所有组</button>
+        <span id="group-number" class="muted"></span>
+        <button class="plain" id="skip">先跳过</button>
+      </nav>
+      <header>
+        <p class="eyebrow">相似照片</p>
+        <h1 id="group-title" tabindex="-1"></h1>
+        <p id="group-detail" class="muted"></p>
+      </header>
+      <div class="stage">
+        <img id="large" alt="" draggable="false">
+        <button id="zoom" class="image-control" aria-pressed="false">放大 2×</button>
+      </div>
+      <div id="strip" class="strip" role="group" aria-label="切换正在查看的照片"></div>
+      <div class="single">
+        <div><strong id="current-photo"></strong><small id="reason"></small></div>
+        <button id="choose" class="choice" aria-pressed="false">选留这张</button>
+      </div>
+      <footer>
+        <p id="selection" aria-live="polite"></p>
+        <button class="primary" id="save"></button>
+        <button class="plain" id="keep-all"></button>
+      </footer>
+    </section>
+    <section id="overview" aria-labelledby="overview-title" hidden>
+      <header><p class="eyebrow">相似照片</p><h1 id="overview-title" tabindex="-1">本轮分组</h1></header>
+      <div id="groups"></div>
+      <footer>
+        <p id="round-status" aria-live="polite"></p>
+        <button id="review-round" class="primary"></button>
+        <button id="undo" class="plain">撤销刚保存的这组</button>
+      </footer>
+    </section>
+    <section id="review" aria-labelledby="review-title" hidden>
+      <nav><button id="back" class="plain">‹ 所有组</button></nav>
+      <header><p class="eyebrow">整轮复核</p><h1 id="review-title" tabindex="-1"></h1><p class="muted" id="review-detail"></p></header>
+      <div id="targets"></div>
+      <footer><button id="finish" class="primary"></button></footer>
+    </section>
+    <section id="done" aria-labelledby="done-title" hidden>
+      <header><p class="eyebrow">讨论原型</p><h1 id="done-title" tabindex="-1">本轮演示结束</h1><p id="result"></p></header>
+      <button id="restart" class="primary">重新体验</button>
+    </section>
+  </main>
+</body>
+</html>

@@ -26,15 +26,148 @@ final class KachaFlowTests: XCTestCase {
         #endif
     }
 
+    func testPhotoInfoAndContentBuildSingleSwipePool() {
+        for language in ["zh-Hans", "en"] {
+            let app = validationApplication()
+            let english = language == "en"
+            app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+            app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", language,
+                                   "-kacha.appearance", english ? "dark" : "light"]
+            app.launch()
+            openSortingTools(app)
+            XCTAssertTrue(app.staticTexts[english ? "Choose cleanup scope" : "选择整理范围"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.buttons["scope.start"].label, english ? "Start cleanup" : "开始清理")
+            attachDesignScreenshot("Advanced-\(language)")
+            press(app.buttons["scope.info"], app: app)
+            let count = app.staticTexts["info.count"]
+            let place = app.buttons["info.option.place.country:中国|city:上海"]
+            XCTAssertTrue(place.waitForExistence(timeout: 5))
+            XCTAssertTrue(place.label.contains(english ? "Shanghai" : "上海"))
+            attachDesignScreenshot("PhotoInfo-places-\(language)")
+            press(place, app: app)
+            XCTAssertTrue(count.wait(for: \.label, toEqual: english ? "2 matching photos" : "符合条件 2 项", timeout: 5))
+            press(app.buttons["info.field.camera"], app: app)
+            let sony = app.buttons["info.option.camera.camera:sony|ilce-7m4"]
+            press(sony, app: app)
+            XCTAssertTrue(count.wait(for: \.label, toEqual: english ? "1 matching photo" : "符合条件 1 项", timeout: 5))
+            XCTAssertTrue(sony.isSelected)
+            attachDesignScreenshot("PhotoInfo-camera-\(language)")
+            XCTAssertFalse(app.buttons["info.batch"].exists)
+            XCTAssertFalse(app.buttons["info.swipe"].exists)
+            press(app.buttons["info.apply"], app: app)
+            let scopeCount = app.staticTexts["scope.photoCount"]
+            XCTAssertTrue(scopeCount.wait(for: \.label, toEqual: english ? "1 photo" : "1 项照片", timeout: 5))
+            press(app.buttons["scope.info"], app: app)
+            press(app.buttons["info.field.format"], app: app)
+            press(app.buttons["info.option.format.format:JPEG"], app: app)
+            press(app.buttons["info.apply"], app: app)
+            XCTAssertTrue(app.buttons["scope.info"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["scope.info"].label.contains("JPEG"))
+            // Only demo-8 is food shot in Shanghai on the Sony. Nature gives no matches.
+            press(app.buttons["scope.contentTypes"], app: app)
+            press(app.buttons["category.nature"], app: app)
+            XCTAssertTrue(scopeCount.wait(for: \.label, toEqual: english ? "0 photos" : "0 项照片", timeout: 5))
+            XCTAssertFalse(app.buttons["scope.start"].isEnabled)
+            press(app.buttons["category.food"], app: app)
+            XCTAssertTrue(scopeCount.wait(for: \.label, toEqual: english ? "1 photo" : "1 项照片", timeout: 5))
+            attachDesignScreenshot("PhotoInfo-scope-\(language)")
+            press(app.buttons["scope.start"], app: app)
+            let progress = app.staticTexts["workspace.progress"]
+            XCTAssertTrue(progress.wait(for: \.label, toEqual: english ? "Seen 0 / 1" : "已看 0 / 1", timeout: 5))
+            let card = app.descendants(matching: .any)["workspace.currentPhoto"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["home.tools"].isHittable)
+            XCTAssertFalse(app.segmentedControls["workspace.mode"].exists)
+            card.swipeRight()
+            XCTAssertTrue(app.buttons["workspace.finish"].waitForExistence(timeout: 5))
+            XCTAssertFalse(card.exists, "A completed filter must not fall through to the rest of the library")
+            press(app.buttons["home.undoLast"], app: app)
+            XCTAssertTrue(card.waitForExistence(timeout: 5))
+            card.swipeLeft()
+            press(app.buttons["workspace.finish"], app: app)
+            XCTAssertTrue(app.buttons["review.preview.demo-8"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review.preview.")).count, 1)
+            app.terminate()
+        }
+    }
+
+    func testEditingScopeThenGoingBackPreservesOriginalPool() {
+        let app = launch()
+        XCTAssertFalse(app.buttons["home.batch"].exists)
+        XCTAssertFalse(app.buttons["home.swipe"].exists)
+        press(app.buttons["category.screenshots"], app: app)
+        press(app.buttons["scope.start"], app: app)
+        press(app.buttons["home.keep"], app: app)
+        let progress = app.staticTexts["workspace.progress"]
+        XCTAssertTrue(progress.wait(for: \.label, toEqual: "Seen 1 / 2", timeout: 5))
+        openSortingTools(app)
+        XCTAssertEqual(app.buttons["scope.start"].label, "Continue swiping")
+        XCTAssertEqual(app.staticTexts["scope.photoCount"].label, "1 photo")
+        press(app.buttons["category.all"], app: app)
+        XCTAssertTrue(app.staticTexts["scope.photoCount"].wait(for: \.label, toEqual: "12 photos", timeout: 5))
+        press(app.navigationBars.buttons.element(boundBy: 0), app: app)
+        XCTAssertTrue(progress.wait(for: \.label, toEqual: "Seen 1 / 2", timeout: 5))
+        press(app.buttons["home.mark"], app: app)
+        press(app.buttons["workspace.finish"], app: app)
+        XCTAssertTrue(app.buttons["review.preview.demo-10"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["review.preview.demo-11"].exists)
+        XCTAssertFalse(app.buttons["review.preview.demo-2"].exists)
+    }
+
+    func testSwitchingPoolsKeepsPreviousDeletionOutOfNewReview() {
+        let app = launch(language: "zh-Hans")
+        press(app.buttons["scope.start"], app: app)
+        press(app.buttons["home.mark"], app: app) // demo-2
+        openSortingTools(app)
+        press(app.buttons["category.duplicates"], app: app)
+        // Both duplicates match, but demo-2 already awaits review in the earlier pool.
+        XCTAssertTrue(app.staticTexts["scope.photoCount"].wait(for: \.label, toEqual: "1 项照片", timeout: 5))
+        press(app.buttons["scope.start"], app: app)
+        press(app.buttons["开始新一组"], app: app)
+        XCTAssertTrue(app.staticTexts["workspace.progress"].wait(for: \.label, toEqual: "已看 0 / 1", timeout: 5))
+        press(app.buttons["home.mark"], app: app)
+        press(app.buttons["workspace.finish"], app: app)
+        XCTAssertTrue(app.buttons["review.preview.demo-1"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["review.preview.demo-2"].exists)
+        XCTAssertEqual(app.staticTexts["review.selectionCount"].label, "已选 1 项")
+        press(app.buttons["review.keepSelected"], app: app)
+        press(app.buttons["review.done"], app: app)
+        openSortingTools(app)
+        press(app.buttons["home.pending"], app: app)
+        XCTAssertTrue(app.buttons["review.preview.demo-2"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["review.select.demo-2"].isSelected)
+        XCTAssertFalse(app.buttons["review.commit"].isEnabled)
+    }
+
+    func testPhotoInfoLargeTextAndCancelPreserveScope() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "-kacha.language", "en", "-kacha.appearance", "dark",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        openSortingTools(app)
+        press(app.buttons["scope.info"], app: app)
+        press(app.buttons["info.fieldMenu"], app: app)
+        press(app.buttons["Orientation"], app: app)
+        attachDesignScreenshot("PhotoInfo-large")
+        press(app.buttons["info.option.orientation.portrait"], app: app)
+        XCTAssertTrue(app.staticTexts["info.count"].wait(for: \.label, toEqual: "3 matching photos", timeout: 5))
+        press(app.buttons["info.apply"], app: app)
+        press(app.buttons["scope.info"], app: app)
+        press(app.buttons["info.reset"], app: app)
+        press(app.buttons["Cancel"], app: app)
+        XCTAssertTrue(app.staticTexts["scope.photoCount"].wait(for: \.label, toEqual: "3 photos", timeout: 5))
+        app.terminate()
+    }
+
     func testContentAndScreenshotCategoriesChooseOnlyTheirPhotosInBothLanguages() {
         for language in ["zh-Hans", "en"] {
             let app = validationApplication()
             app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
             app.launchArguments = ["--reset-demo", "-kacha.language", language]
             app.launch()
-            press(app.buttons["home.swipe"], app: app)
+            openSortingTools(app)
             let screenshot = app.buttons["category.screenshots"]
-            for _ in 0..<6 where !screenshot.exists || !screenshot.isHittable { app.swipeUp() }
             press(screenshot, app: app)
             XCTAssertTrue(screenshot.isSelected)
             XCTAssertTrue(screenshot.label.contains("2"))
@@ -46,12 +179,11 @@ final class KachaFlowTests: XCTestCase {
             // A fresh isolated fixture exercises the independent content selector.
             app.launchArguments = ["--reset-demo", "-kacha.language", language]
             app.launch()
-            press(app.buttons["home.swipe"], app: app)
+            openSortingTools(app)
             let content = app.buttons["scope.contentTypes"]
-            for _ in 0..<6 where !content.exists || !content.isHittable { app.swipeUp() }
             press(content, app: app)
             let people = app.buttons["category.people"]
-            for _ in 0..<5 where !people.exists || !people.isHittable { app.swipeUp() }
+            revealInScope(people, app: app)
             XCTAssertTrue(people.waitForExistence(timeout: 5))
             XCTAssertTrue(people.label.contains(language == "en" ? "People detected" : "有人物"))
             press(people, app: app)
@@ -64,6 +196,7 @@ final class KachaFlowTests: XCTestCase {
             app.terminate()
             app.launchArguments = ["-kacha.language", language]
             app.launch()
+            openSortingTools(app)
             press(app.buttons["home.resume"], app: app)
             XCTAssertTrue(app.staticTexts["workspace.progress"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts["workspace.progress"].label.contains("0 / 3"))
@@ -71,9 +204,405 @@ final class KachaFlowTests: XCTestCase {
         }
     }
 
+    private func openSortingTools(_ app: XCUIApplication) {
+        press(app.buttons["home.tools"], app: app)
+    }
+
+    func testPracticeAndRoundHighlights() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "-kacha.language", "zh-Hans"]
+        app.launch()
+        press(app.buttons["home.practice"], app: app)
+        for _ in 0..<3 { press(app.buttons["practice.next"], app: app) }
+        press(app.buttons["practice.done"], app: app)
+        XCTAssertFalse(app.buttons["home.undoLast"].isEnabled)
+        press(app.buttons["home.keep"], app: app)
+        press(app.buttons["home.done"], app: app)
+        press(app.buttons["home.highlights"], app: app)
+        press(app.buttons["highlights.select.demo-2"], app: app)
+        press(app.buttons["highlights.file"], app: app)
+        XCTAssertTrue(app.buttons["album.create"].waitForExistence(timeout: 5))
+        attachDesignScreenshot("Highlight album picker")
+    }
+
+    func testQuickTenAndCreateAlbum() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "-kacha.language", "zh-Hans", "-advanceOnFiling", "NO"]
+        app.launch()
+        press(app.buttons["home.quick"], app: app)
+        let ten = app.buttons["quick.10"]
+        XCTAssertTrue(ten.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        ten.tap()
+        XCTAssertTrue(app.staticTexts["workspace.progress"].waitForExistence(timeout: 6))
+        press(app.buttons["workspace.albums"], app: app)
+        press(app.buttons["album.create"], app: app)
+        let title = app.alerts.textFields.firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        title.tap()
+        title.typeText("Holiday")
+        let confirm = app.alerts.buttons["新建并加入"]
+        XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["album.success"].waitForExistence(timeout: 5))
+        press(app.buttons["album.done"], app: app)
+        XCTAssertTrue(app.buttons["tray.undo"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["home.undoLast"].isEnabled)
+        attachDesignScreenshot("Quick batch and new album")
+    }
+
+    func testReadOnlyKeepReference() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "-kacha.language", "zh-Hans"]
+        app.launch()
+        press(app.buttons["home.keep"], app: app)
+        press(app.buttons["home.mark"], app: app)
+        press(app.buttons["home.done"], app: app)
+        press(app.buttons["review.related.demo-1"], app: app)
+        XCTAssertTrue(app.staticTexts["media.facts.demo-2"].waitForExistence(timeout: 6))
+        attachDesignScreenshot("Kept and marked comparison")
+        press(app.buttons["完成"], app: app)
+        XCTAssertTrue(app.buttons["review.related.demo-1"].waitForExistence(timeout: 6))
+    }
+
+    func testFilingTrayAdvanceAndUndo() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "-kacha.language", "zh-Hans", "-advanceOnFiling", "YES"]
+        app.launch()
+        press(app.buttons["workspace.albums"], app: app)
+        press(app.buttons["album.add.demo-saved"], app: app)
+        XCTAssertTrue(app.buttons["tray.undo"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["home.undoLast"].isEnabled)
+        attachDesignScreenshot("Continuous filing")
+        press(app.buttons["tray.undo"], app: app)
+        XCTAssertTrue(app.buttons["tray.undo"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["home.undoLast"].isEnabled)
+        press(app.buttons["home.undoLast"], app: app)
+        XCTAssertFalse(app.buttons["home.undoLast"].isEnabled)
+    }
+
+    func testSmartComparisonLinksAndUndoesCorrection() {
+        let app = launch(language: "zh-Hans")
+        press(app.buttons["category.similar"], app: app)
+        press(app.buttons["scope.start"], app: app)
+        press(app.buttons["workspace.compare"], app: app)
+        press(app.buttons["group.link"], app: app)
+        let zoom = app.buttons.matching(NSPredicate(format: "label == %@", "放大照片"))
+        XCTAssertTrue(zoom.firstMatch.waitForExistence(timeout: 5))
+        zoom.firstMatch.tap()
+        let reset = app.buttons.matching(NSPredicate(format: "label == %@", "还原大小"))
+        XCTAssertTrue(reset.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(reset.count, 2)
+        attachDesignScreenshot("Linked comparison")
+        reset.firstMatch.tap()
+        press(app.buttons["group.link"], app: app)
+        press(app.buttons["group.dismiss"], app: app)
+        press(app.buttons["group.restore"], app: app)
+        press(app.buttons["group.close"], app: app)
+        XCTAssertTrue(app.buttons["workspace.compare"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["home.undoLast"].isEnabled)
+    }
+
+    func testAlbumAndPeoplePreserveQueue() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "-kacha.language", "zh-Hans"]
+        app.launch()
+        let card = app.descendants(matching: .any)["workspace.currentPhoto"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        press(app.buttons["workspace.albums"], app: app)
+        press(app.buttons["album.pin.demo-saved"], app: app)
+        press(app.buttons["album.add.demo-saved"], app: app)
+        XCTAssertTrue(app.staticTexts["album.success"].waitForExistence(timeout: 4))
+        attachDesignScreenshot("Added to pinned album")
+        press(app.buttons["album.done"], app: app)
+        card.tap()
+        press(app.buttons["detail.people"], app: app)
+        press(app.buttons["people.add"], app: app)
+        let name = app.textFields["people.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Alex")
+        press(app.buttons["people.save"], app: app)
+        XCTAssertTrue(app.staticTexts["Alex"].waitForExistence(timeout: 5))
+        attachDesignScreenshot("Local people")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["完成"].tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["home.undoLast"].isEnabled)
+        openSortingTools(app)
+        press(app.buttons["scope.people"], app: app)
+        press(app.buttons["Alex"], app: app)
+        XCTAssertTrue(app.staticTexts["scope.photoCount"].wait(for: \.label, toEqual: "1 项照片", timeout: 5))
+    }
+
+    func testDayContextKeepsOriginalCard() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "-kacha.language", "zh-Hans"]
+        app.launch()
+        let card = app.descendants(matching: .any)["workspace.currentPhoto"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        card.tap()
+        let open = app.buttons["detail.day"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        let first = app.buttons["day.photo.demo-1"]
+        let second = app.buttons["day.photo.demo-2"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(second.isSelected)
+        first.tap()
+        XCTAssertTrue(first.isSelected)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Day context"; shot.lifetime = .keepAlways; add(shot)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 4))
+        open.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 4))
+        XCTAssertTrue(second.isSelected)
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["完成"].tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["home.undoLast"].isEnabled)
+    }
+
+    func testFirstScreenSwipesAndRestoresWithoutOpeningTools() throws {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "-kacha.language", "zh-Hans", "-kacha.appearance", "light"]
+        app.launch()
+        let card = app.descendants(matching: .any)["workspace.currentPhoto"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["home.mark"].isHittable)
+        XCTAssertTrue(app.buttons["home.keep"].isHittable)
+        XCTAssertFalse(app.buttons["home.batch"].exists)
+        XCTAssertTrue(app.buttons["swipe.later"].isHittable)
+        XCTAssertFalse(app.buttons["home.undoLast"].isEnabled)
+        attachDesignScreenshot("Swipe-first-home")
+        card.swipeLeft()
+        XCTAssertTrue(app.buttons["home.keep"].wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        card.swipeRight()
+        openSortingTools(app)
+        XCTAssertTrue(app.buttons["home.resume"].label.contains("10 张"))
+        XCTAssertTrue(app.buttons["home.pending"].label.contains("1 项"))
+        attachDesignScreenshot("Swipe-first-tools")
+        press(app.buttons["home.resume"], app: app)
+        press(app.buttons["home.undoLast"], app: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        openSortingTools(app)
+        XCTAssertTrue(app.buttons["home.resume"].label.contains("11 张"))
+        press(app.navigationBars.buttons.element(boundBy: 0), app: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launchArguments = ["-kacha.language", "zh-Hans"]
+        app.launch()
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["recovery.review"].exists)
+        openSortingTools(app)
+        press(app.buttons["recovery.review"], app: app)
+        XCTAssertTrue(app.buttons["review.preview.demo-2"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["review.commit"].isEnabled)
+    }
+
+    func testHomeCaptureDateUndoAndProtectedFavoriteSurviveDone() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", "zh-Hans"]
+        app.launch()
+        let date = app.staticTexts["home.captureDate"]
+        let undo = app.buttons["home.undoLast"]
+        XCTAssertTrue(date.waitForExistence(timeout: 10))
+        XCTAssertEqual(date.label, "2026年8月15日")
+        XCTAssertEqual(app.buttons["home.tools"].label, "高级功能")
+        press(app.buttons["home.protect"], app: app)
+        XCTAssertFalse(undo.isEnabled, "Ordinary undo cannot remove protection")
+        press(app.buttons["home.keep"], app: app)
+        XCTAssertTrue(date.wait(for: \.label, toEqual: "2026年8月13日", timeout: 5))
+        press(undo, app: app)
+        XCTAssertEqual(date.label, "2026年8月15日")
+        press(app.buttons["home.keep"], app: app)
+        XCTAssertTrue(date.wait(for: \.label, toEqual: "2026年8月13日", timeout: 5))
+        press(app.buttons["home.done"], app: app)
+        XCTAssertTrue(app.buttons["home.continue"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["review.commit"].exists)
+        press(app.buttons["home.continue"], app: app)
+        XCTAssertEqual(date.label, "2026年8月13日")
+
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "--reset-demo" }
+        app.launch()
+        XCTAssertTrue(date.waitForExistence(timeout: 10))
+        XCTAssertEqual(date.label, "2026年8月13日")
+        openSortingTools(app)
+        press(app.buttons["home.protected"], app: app)
+        XCTAssertTrue(app.buttons["protected.unlock.demo-2"].waitForExistence(timeout: 5))
+    }
+
+    func testHomeDoneReviewsOnlyMarkedPhotosAndPreservesUnseenCards() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", "zh-Hans"]
+        app.launch()
+        let done = app.buttons["home.done"]
+        let commit = app.buttons["review.commit"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertLessThan(app.buttons["home.mark"].frame.midX, done.frame.midX)
+        XCTAssertLessThan(done.frame.midX, app.buttons["home.keep"].frame.midX)
+        press(app.buttons["home.mark"], app: app)
+        XCTAssertTrue(app.buttons["home.undoLast"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        press(app.buttons["home.keep"], app: app)
+        XCTAssertTrue(app.staticTexts["home.captureDate"].wait(for: \.label, toEqual: "2026年8月13日", timeout: 5))
+        attachDesignScreenshot("Swipe-first-marked")
+        press(done, app: app)
+        XCTAssertTrue(app.buttons["review.preview.demo-2"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["review.preview.demo-1"].exists)
+        XCTAssertEqual(app.staticTexts["review.selectionCount"].label, "已选 1 项")
+        attachDesignScreenshot("Swipe-first-review")
+        press(commit, app: app)
+        press(app.buttons["取消"], app: app)
+        XCTAssertTrue(app.buttons["review.preview.demo-2"].exists)
+        press(commit, app: app)
+        press(app.buttons["确认处理"], app: app)
+        XCTAssertTrue(app.staticTexts["review.result.count"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["review.result.count"].label, "1 张照片")
+        press(app.buttons["review.done"], app: app)
+        press(app.buttons["home.continue"], app: app)
+        // The first unseen photo is demo-5. Two other photos share its capture date.
+        press(app.buttons["home.mark"], app: app)
+        XCTAssertTrue(app.buttons["home.undoLast"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        press(done, app: app)
+        XCTAssertTrue(app.buttons["review.preview.demo-5"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["review.preview.demo-2"].exists)
+    }
+
+    func testHomeReviewFivePhotosAndShowDeletionSummary() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", "zh-Hans",
+                               "-kacha.appearance", "light", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+        app.launch()
+        let done = app.buttons["home.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        // Choose one each from the sunrise, city, mountain, coffee and ticket fixtures.
+        for position in 1...10 {
+            let action = [1, 3, 7, 8, 10].contains(position) ? "home.mark" : "home.keep"
+            press(app.buttons[action], app: app)
+            XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        }
+        press(done, app: app)
+        XCTAssertTrue(app.staticTexts["review.selectionCount"].wait(for: \.label, toEqual: "已选 5 项", timeout: 5))
+        attachDesignScreenshot("Review-five-before-confirmation")
+        press(app.buttons["review.commit"], app: app)
+        press(app.alerts.buttons["确认处理"], app: app)
+
+        let count = app.staticTexts["review.result.count"]
+        let space = app.staticTexts["review.result.space"]
+        XCTAssertTrue(count.waitForExistence(timeout: 10))
+        XCTAssertEqual(count.label, "5 张照片")
+        XCTAssertTrue(space.waitForExistence(timeout: 5))
+        XCTAssertTrue(space.isHittable)
+        XCTAssertTrue(space.label.contains(where: \.isNumber))
+        attachDesignScreenshot("Review-five-deletion-summary")
+        XCTAssertFalse(count.waitForNonExistence(timeout: 1), "The summary must remain on screen until dismissed")
+    }
+
+    func testHomeReviewFailurePreservesSelectionUntilRetry() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", "en"]
+        app.launch()
+        press(app.buttons["home.mark"], app: app)
+        XCTAssertTrue(app.buttons["home.undoLast"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        press(app.buttons["home.done"], app: app)
+        press(app.buttons["review.information"], app: app)
+        let failure = app.switches["review.simulateFailure"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 5))
+        failure.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).tap()
+        press(app.buttons["Done"], app: app)
+        let commit = app.buttons["review.commit"]
+        let count = app.staticTexts["review.result.count"]
+        let space = app.staticTexts["review.result.space"]
+        press(commit, app: app)
+        press(app.alerts.buttons["Confirm"], app: app)
+        let notice = app.alerts["Notice"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        press(notice.buttons["Got it"], app: app)
+        XCTAssertFalse(count.exists)
+        XCTAssertFalse(space.exists)
+        XCTAssertFalse(app.buttons["review.done"].exists)
+        XCTAssertTrue(app.buttons["review.select.demo-2"].isSelected)
+        XCTAssertTrue(commit.isEnabled)
+
+        press(commit, app: app)
+        press(app.alerts.buttons["Confirm"], app: app)
+        XCTAssertTrue(count.waitForExistence(timeout: 10))
+        XCTAssertEqual(count.label, "1 photo")
+        XCTAssertTrue(space.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["review.preview.demo-2"].exists)
+    }
+
+    func testAdvancedDoneCanKeepMarkedPhotoAndResumeScopedRound() {
+        let app = launch(language: "zh-Hans")
+        press(app.buttons["scope.start"], app: app)
+        press(app.buttons["home.mark"], app: app)
+        XCTAssertTrue(app.staticTexts["workspace.progress"].wait(for: \.label, toEqual: "已看 1 / 12", timeout: 5))
+        press(app.buttons["home.done"], app: app)
+        press(app.buttons["review.keepSelected"], app: app)
+        press(app.buttons["review.done"], app: app)
+        XCTAssertTrue(app.buttons["home.continue"].waitForExistence(timeout: 5))
+        openSortingTools(app)
+        XCTAssertTrue(app.buttons["home.resume"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["home.resume"].label.contains("11 张"))
+        XCTAssertFalse(app.buttons["home.pending"].exists)
+        press(app.buttons["home.resume"], app: app)
+        XCTAssertEqual(app.staticTexts["workspace.progress"].label, "已看 1 / 12")
+    }
+
+    func testSwipeLandingWithLargeTextAndTapAlternatives() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "-kacha.language", "en", "-kacha.appearance", "dark",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        let keep = app.buttons["home.keep"]
+        let mark = app.buttons["home.mark"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 10))
+        XCTAssertTrue(keep.isHittable && mark.isHittable)
+        attachDesignScreenshot("Swipe-first-accessibility")
+        press(keep, app: app)
+        press(mark, app: app)
+        openSortingTools(app)
+        XCTAssertTrue(app.buttons["home.pending"].label.contains("1 item"))
+        XCTAssertTrue(app.buttons["home.resume"].label.contains("10 photos"))
+    }
+
+    func testFeaturedCardOpensItsCountAndLaterAdvancesProgress() throws {
+        let app = launch(language: "zh-Hans")
+        let card = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["home.discovery", "home.throwback"])).firstMatch
+        revealInScope(card, app: app)
+        XCTAssertTrue(card.isHittable)
+        let countText = try XCTUnwrap(card.label.range(of: #"(?<=翻看 )\d+(?= 张)"#, options: .regularExpression))
+        let count = try XCTUnwrap(Int(card.label[countText]))
+        press(card, app: app)
+        let progress = app.staticTexts["workspace.progress"]
+        XCTAssertEqual(progress.label, "已看 0 / \(count)")
+        press(app.buttons["swipe.later"], app: app)
+        XCTAssertEqual(progress.label, "已看 1 / \(count)")
+        press(app.buttons["home.undoLast"], app: app)
+        XCTAssertEqual(progress.label, "已看 0 / \(count)")
+        for _ in 0..<count { press(app.buttons["home.keep"], app: app) }
+        XCTAssertTrue(app.staticTexts["你留下了 \(count) 张照片。"].exists)
+        press(app.buttons["workspace.finish"], app: app)
+        XCTAssertTrue(app.buttons["home.continue"].waitForExistence(timeout: 5))
+        openSortingTools(app)
+        XCTAssertFalse(app.buttons["home.resume"].exists)
+    }
+
     func testSwipeExitCommitsOnceAndUndoRestoresCard() {
         let app = launch()
-        press(app.buttons["home.swipe"], app: app)
         press(app.buttons["scope.start"], app: app)
         let card = app.descendants(matching: .any).matching(identifier: "workspace.currentPhoto").firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
@@ -84,13 +613,13 @@ final class KachaFlowTests: XCTestCase {
         card.swipeRight()
         let kept = NSPredicate { _, _ in app.staticTexts["workspace.progress"].label.contains("1 / 12") }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: kept, object: nil)], timeout: 5), .completed)
-        press(app.buttons["workspace.undo"], app: app)
+        press(app.buttons["home.undoLast"], app: app)
         XCTAssertTrue(app.staticTexts["workspace.progress"].label.contains("0 / 12"))
-        press(app.buttons["swipe.delete"], app: app)
+        press(app.buttons["home.mark"], app: app)
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: kept, object: nil)], timeout: 5), .completed)
         XCTAssertTrue(app.staticTexts["workspace.progress"].label.contains("1 / 12"))
-        XCTAssertTrue(app.buttons["workspace.review"].label.contains("1"))
-        press(app.buttons["workspace.undo"], app: app)
+        XCTAssertTrue((app.buttons["home.done"].value as? String)?.contains("1") == true)
+        press(app.buttons["home.undoLast"], app: app)
         XCTAssertTrue(app.staticTexts["workspace.progress"].label.contains("0 / 12"))
     }
 
@@ -104,14 +633,14 @@ final class KachaFlowTests: XCTestCase {
         app.launchEnvironment["PIXORT_DISABLE_ANALYSIS_FOR_VALIDATION"] = "1"
         app.launchArguments = ["--reset-system", "-kacha.language", "en"]
         app.launch()
-        let ready = NSPredicate { _, _ in app.buttons["home.swipe"].exists && app.buttons["home.swipe"].isEnabled }
+        openSortingTools(app)
+        let ready = NSPredicate { _, _ in app.buttons["scope.start"].exists && app.buttons["scope.start"].isEnabled }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 20), .completed)
-        press(app.buttons["home.swipe"], app: app)
         press(app.buttons["scope.start"], app: app)
         XCTAssertTrue(app.staticTexts["workspace.progress"].label.contains("0 / 1"), "Only the newly owned disposable photo may enter this task")
         guard app.staticTexts["workspace.progress"].label.contains("0 / 1") else { return }
-        press(app.buttons["swipe.delete"], app: app)
-        press(app.buttons["workspace.review"], app: app)
+        press(app.buttons["home.mark"], app: app)
+        press(app.buttons["workspace.finish"], app: app)
         let preview = app.buttons["review.preview.\(id)"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review.preview.")).count, 1)
@@ -155,7 +684,8 @@ final class KachaFlowTests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-kacha.language", "en"]
         app.launch()
-        XCTAssertTrue(app.buttons["home.swipe"].waitForExistence(timeout: 10))
+        openSortingTools(app)
+        XCTAssertTrue(app.buttons["scope.start"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["home.pending"].exists, "Successful system deletion must not reappear as pending after relaunch")
         app.terminate()
     }
@@ -169,13 +699,14 @@ final class KachaFlowTests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let allow = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["允许完全访问", "Allow Full Access"])).firstMatch
         if allow.waitForExistence(timeout: 8) { allow.tap() }
-        let batch = app.buttons["home.batch"]
-        let ready = NSPredicate { _, _ in batch.exists && batch.isEnabled }
+        openSortingTools(app)
+        let startButton = app.buttons["scope.start"]
+        let ready = NSPredicate { _, _ in startButton.exists && startButton.isEnabled }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 30), .completed)
         app.terminate()
     }
 
-    func testRealLibraryEntryAndBatchScrollingReadOnly() throws {
+    func testRealLibraryEntryAndFilterScrollingReadOnly() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PIXORT_REAL_ICLOUD_VALIDATION"] == "1", "Explicit real-device validation only")
         let app = validationApplication()
         app.launchArguments = ["--reset-system", "-kacha.language", "en"]
@@ -183,23 +714,23 @@ final class KachaFlowTests: XCTestCase {
         app.launchEnvironment["PIXORT_DISABLE_ANALYSIS_FOR_VALIDATION"] = "1"
         let start = Date()
         app.launch()
-        let batch = app.buttons["home.batch"]
-        let ready = NSPredicate { _, _ in batch.exists && batch.isEnabled }
+        openSortingTools(app)
+        let startButton = app.buttons["scope.start"]
+        let ready = NSPredicate { _, _ in startButton.exists && startButton.isEnabled }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 30), .completed)
         print("PERFORMANCE_HOME_ENTRY_SECONDS: \(Date().timeIntervalSince(start))")
-        batch.tap()
-        press(app.buttons["scope.start"], app: app)
-        XCTAssertTrue(app.buttons["workspace.keepRemaining"].waitForExistence(timeout: 10))
-        // No screenshot, selection, label write, or deletion of personal photos.
+        // Measure only the filter list. Never gesture on a personal photo or start a session.
         let options = XCTMeasureOptions()
         options.iterationCount = 2
-        let scroll = app.scrollViews.firstMatch
+        let scroll = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.tables.firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 10))
+        guard scroll.exists else { return }
         measure(metrics: [XCTClockMetric(), XCTCPUMetric(), XCTMemoryMetric()], options: options) {
             for _ in 0..<3 { scroll.swipeUp() }
             for _ in 0..<3 { scroll.swipeDown() }
         }
-        print("PERFORMANCE_BATCH_NAVIGATION: \(app.navigationBars.firstMatch.identifier)")
-        XCTAssertTrue(app.buttons["workspace.review"].isHittable)
+        print("PERFORMANCE_FILTER_NAVIGATION: \(app.navigationBars.firstMatch.identifier)")
+        XCTAssertTrue(startButton.isHittable)
         press(app.navigationBars.buttons.element(boundBy: 0), app: app)
     }
 
@@ -215,13 +746,14 @@ final class KachaFlowTests: XCTestCase {
             if allowPhotos.waitForExistence(timeout: 3) { allowPhotos.tap() }
             let title = language == "en" ? "Use mobile data to download iCloud originals?" : "使用流量下载 iCloud 原件？"
             let prompt = app.alerts[title]
+            XCTAssertTrue(app.buttons["home.tools"].waitForExistence(timeout: 10))
+            XCTAssertFalse(prompt.exists, "Analysis options belong on the tools screen")
+            openSortingTools(app)
             XCTAssertTrue(prompt.waitForExistence(timeout: 15))
-            let sortFrameDuringUpdate = app.buttons["home.batch"].frame
-            attachDesignScreenshot("Cellular-consent-\(language)-home")
+            attachDesignScreenshot("Cellular-consent-\(language)-tools")
             prompt.buttons[language == "en" ? "Analyze local photos only" : "仅分析本地照片"].tap()
+            revealInScope(app.staticTexts["home.libraryStatus"], app: app)
             XCTAssertTrue(app.staticTexts["home.analysisComplete"].waitForExistence(timeout: 10))
-            XCTAssertFalse(sortFrameDuringUpdate.isEmpty)
-            XCTAssertEqual(app.buttons["home.batch"].frame, sortFrameDuringUpdate)
             press(app.buttons["home.settings"], app: app)
             press(app.buttons["settings.analyze"], app: app)
             XCTAssertTrue(prompt.waitForExistence(timeout: 10), "Consent must also be visible over the Settings sheet")
@@ -238,26 +770,24 @@ final class KachaFlowTests: XCTestCase {
             app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", language, "-kacha.appearance", appearance]
             app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
             app.launch()
-            press(app.buttons["home.batch"], app: app)
+            openSortingTools(app)
             press(app.buttons["scope.preset.randomTwenty"], app: app)
             attachDesignScreenshot("Small-round-\(language)-scope")
             press(app.buttons["scope.start"], app: app)
-            // Settle the lazy grid before targeting a button above it. A cached
-            // accessibility frame can otherwise land on the first tile.
-            app.scrollViews.firstMatch.swipeDown()
             attachDesignScreenshot("Small-round-\(language)-before-keep")
-            print("SMALL_ROUND_KEEP_TARGET: \(app.buttons["workspace.keepRemaining"].debugDescription)")
-            press(app.buttons["workspace.keepRemaining"], app: app)
+            XCTAssertFalse(app.buttons["workspace.keepRemaining"].exists)
+            for _ in 0..<12 { press(app.buttons["home.keep"], app: app) }
             XCTAssertEqual(app.staticTexts["workspace.progress"].label,
-                           language == "en" ? "Reviewed 12 / 12" : "已决定 12 / 12")
-            let complete = app.staticTexts[language == "en" ? "Round complete" : "本轮已完成"]
-            for _ in 0..<6 where !complete.isHittable { app.swipeUp() }
+                           language == "en" ? "Seen 12 / 12" : "已看 12 / 12")
+            let complete = app.staticTexts[language == "en" ? "You’ve seen them all" : "这组看完了"]
+            XCTAssertTrue(complete.waitForExistence(timeout: 5))
             XCTAssertTrue(complete.isHittable)
             XCTAssertFalse(app.buttons["workspace.nextRound"].exists, "All 12 fixtures were kept, so none are new")
             attachDesignScreenshot("Small-round-\(language)-all-kept")
             app.terminate()
             app.launchArguments = ["--offline-demo", "-kacha.language", language, "-kacha.appearance", appearance]
             app.launch()
+            openSortingTools(app)
             press(app.buttons["home.history"], app: app)
             let month = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "history.month.")).firstMatch
             XCTAssertTrue(month.waitForExistence(timeout: 5))
@@ -280,29 +810,46 @@ final class KachaFlowTests: XCTestCase {
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
         attachDesignScreenshot("Design-skills-accessibility-home")
-        press(app.buttons["home.swipe"], app: app)
-        for _ in 0..<6 where !app.buttons["scope.preset.randomTwenty"].exists { app.swipeUp() }
+        openSortingTools(app)
+        revealInScope(app.buttons["scope.preset.randomTwenty"], app: app)
         press(app.buttons["scope.preset.randomTwenty"], app: app)
         capture(app, "Design-skills-accessibility-scope")
         press(app.buttons["scope.start"], app: app)
         press(app.buttons["swipe.later"], app: app)
-        press(app.buttons["swipe.keep"], app: app)
+        press(app.buttons["home.keep"], app: app)
         let progress = app.staticTexts["workspace.progress"].label
-        press(app.navigationBars.buttons.element(boundBy: 0), app: app)
-        press(app.buttons["home.batch"], app: app)
-        for _ in 0..<6 where !app.buttons["scope.resume"].exists { app.swipeUp() }
-        press(app.buttons["scope.resume"], app: app)
+        openSortingTools(app)
+        press(app.buttons["home.resume"], app: app)
         XCTAssertEqual(app.staticTexts["workspace.progress"].label, progress)
-        XCTAssertEqual(app.segmentedControls["workspace.mode"].buttons["Swipe"].isSelected, true)
+        XCTAssertFalse(app.segmentedControls["workspace.mode"].exists)
         app.terminate()
         app.launchArguments = ["--offline-demo", "-kacha.language", "en"]
         app.launch()
+        openSortingTools(app)
         press(app.buttons["home.pending"], app: app)
-        let later = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review.select.")).firstMatch
+        let later = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review.revisit.")).firstMatch
         XCTAssertTrue(later.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["review.commit"].isEnabled, "Later was not silently promoted to deletion")
+        let commit = app.buttons["review.commit"]
+        XCTAssertFalse(commit.exists && commit.isEnabled, "Later was not silently promoted to deletion")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review.select.")).count, 0)
         attachDesignScreenshot("Small-round-later-restored")
+        press(later, app: app)
+        XCTAssertTrue(app.descendants(matching: .any)["workspace.currentPhoto"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["swipe.keep"].isHittable)
+        press(app.buttons["swipe.keep"], app: app)
+        XCTAssertTrue(later.waitForNonExistence(timeout: 5))
         app.terminate()
+    }
+
+    // The analysis controls are at the bottom of the list. SwiftUI may have
+    // unloaded the category rows by the time we check their counts.
+    private func revealSimilarCategory(_ app: XCUIApplication) -> XCUIElement {
+        let category = app.buttons["category.similar"]
+        for _ in 0..<6 {
+            if category.exists && category.isHittable { break }
+            app.swipeDown()
+        }
+        return category
     }
 
     /// Uses dedicated simulator samples or the explicitly scoped owned device fixtures.
@@ -315,34 +862,33 @@ final class KachaFlowTests: XCTestCase {
             let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
             let allow = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["允许完全访问", "Allow Full Access"])).firstMatch
             if allow.waitForExistence(timeout: 3) { allow.tap() }
-            let ready = NSPredicate { _, _ in app.buttons["home.batch"].exists && app.buttons["home.batch"].isEnabled }
+            openSortingTools(app)
+            let ready = NSPredicate { _, _ in app.buttons["scope.start"].exists && app.buttons["scope.start"].isEnabled }
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 20), .completed,
                            "Grant the test app access to the dedicated test photos")
-            guard app.buttons["home.batch"].isEnabled else { return }
-            // Stay on Home until automatic analysis has completed; never tap a
-            // category or the analysis button to trigger this scan.
-            // The startup scheduler coalesces changes for 500 ms. Waiting on a
-            // visible completion signal avoids confusing that delay with completion.
+            guard app.buttons["scope.start"].isEnabled else { return }
+            // Scroll to the persistent status row and wait for the automatic scan.
+            revealInScope(app.staticTexts["home.libraryStatus"], app: app)
             XCTAssertTrue(app.staticTexts["home.analysisComplete"].waitForExistence(timeout: 60))
             attachDesignScreenshot("Auto-analysis-\(language)-home")
-            press(app.buttons["home.batch"], app: app)
-            for _ in 0..<6 where !app.buttons["scope.analyze"].isHittable { app.swipeUp() }
-            XCTAssertTrue(app.buttons["scope.analyze"].isHittable, "Analysis must be visible beside the categories")
-            let category = app.buttons["category.similar"]
+            let analyze = app.buttons["scope.analyze"]
+            revealInScope(analyze, app: app)
+            XCTAssertTrue(analyze.isHittable, "Analysis must be visible beside the categories")
             XCTAssertTrue(app.staticTexts["scope.analysisComplete"].waitForExistence(timeout: 60))
-            let completedLabel = category.label
+            let completedLabel = revealSimilarCategory(app).label
             XCTAssertFalse(completedLabel.contains(language == "en" ? "Not analyzed" : "待分析"))
             attachDesignScreenshot("Analysis-\(language)-complete")
             app.terminate()
             app.launchArguments = ["-kacha.language", language]
             app.launch()
+            openSortingTools(app)
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 20), .completed)
+            revealInScope(app.staticTexts["home.libraryStatus"], app: app)
             XCTAssertTrue(app.staticTexts["home.analysisComplete"].waitForExistence(timeout: 10))
             XCTAssertFalse(app.progressIndicators["home.analysisProgress"].exists)
-            press(app.buttons["home.batch"], app: app)
-            for _ in 0..<6 where !app.buttons["scope.analyze"].isHittable { app.swipeUp() }
+            revealInScope(analyze, app: app)
             XCTAssertTrue(app.staticTexts["scope.analysisComplete"].waitForExistence(timeout: 10))
-            XCTAssertEqual(app.buttons["category.similar"].label, completedLabel)
+            XCTAssertEqual(revealSimilarCategory(app).label, completedLabel)
             attachDesignScreenshot("Analysis-\(language)-restored")
             app.terminate()
         }
@@ -357,30 +903,37 @@ final class KachaFlowTests: XCTestCase {
             let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
             let allow = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["允许完全访问", "Allow Full Access"])).firstMatch
             if allow.waitForExistence(timeout: 3) { allow.tap() }
-            let ready = NSPredicate { _, _ in app.buttons["home.batch"].exists && app.buttons["home.batch"].isEnabled }
+            openSortingTools(app)
+            let ready = NSPredicate { _, _ in app.buttons["scope.start"].exists && app.buttons["scope.start"].isEnabled }
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 20), .completed)
             press(app.buttons["home.settings"], app: app)
             let setting = app.switches["settings.automaticAnalysis"]
+            // A partially visible switch can sit under the home indicator.
+            for _ in 0..<4 {
+                if setting.exists && setting.isHittable && setting.frame.maxY < app.frame.maxY - 40 { break }
+                app.swipeUp()
+            }
             XCTAssertTrue(setting.waitForExistence(timeout: 5))
             if setting.value as? String == "1" {
-                setting.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).press(forDuration: 0.15)
+                press(setting, app: app, horizontalTapFraction: 0.94)
             }
             XCTAssertEqual(setting.value as? String, "0")
             attachDesignScreenshot("Analysis-switch-\(language)-settings-off")
             app.terminate()
             // Clear only the test analysis results, preserving the saved switch.
             app.launch()
+            openSortingTools(app)
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 20), .completed)
-            press(app.buttons["home.batch"], app: app)
             let scopeSwitch = app.switches["scope.automaticAnalysis"]
-            for _ in 0..<6 where !scopeSwitch.exists || !scopeSwitch.isHittable { app.swipeUp() }
+            revealInScope(scopeSwitch, app: app)
             XCTAssertTrue(scopeSwitch.waitForExistence(timeout: 5))
             XCTAssertEqual(scopeSwitch.value as? String, "0")
-            press(app.buttons["category.similar"], app: app)
-            XCTAssertTrue(app.buttons["category.similar"].label.contains(language == "en" ? "Not analyzed" : "待分析"))
-            XCTAssertFalse(app.staticTexts["scope.analysisComplete"].exists)
+            let category = revealSimilarCategory(app)
+            press(category, app: app)
+            XCTAssertTrue(category.label.contains(language == "en" ? "Not analyzed" : "待分析"))
             let manual = app.buttons["scope.analyze"]
-            for _ in 0..<3 where !manual.isHittable { app.swipeUp() }
+            revealInScope(manual, app: app)
+            XCTAssertFalse(app.staticTexts["scope.analysisComplete"].exists)
             press(manual, app: app)
             XCTAssertTrue(app.staticTexts["scope.analysisComplete"].waitForExistence(timeout: 60))
             XCTAssertEqual(scopeSwitch.value as? String, "0", "Manual scan does not enable automatic scanning")
@@ -400,16 +953,16 @@ final class KachaFlowTests: XCTestCase {
                                    "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
             app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
             app.launch()
-            XCTAssertTrue(app.buttons["home.swipe"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["home.keep"].waitForExistence(timeout: 10))
             attachDesignScreenshot("Design-A-\(appearance)-home")
-            press(app.buttons["home.swipe"], app: app)
+            openSortingTools(app)
             press(app.buttons["scope.start"], app: app)
-            XCTAssertTrue(app.buttons["swipe.keep"].isHittable)
+            XCTAssertTrue(app.buttons["home.keep"].isHittable)
             attachDesignScreenshot("Design-A-\(appearance)-workspace")
-            press(app.buttons["swipe.delete"], app: app)
-            press(app.buttons["swipe.keep"], app: app)
-            press(app.buttons["swipe.delete"], app: app)
-            press(app.buttons["workspace.review"], app: app)
+            press(app.buttons["home.mark"], app: app)
+            press(app.buttons["home.keep"], app: app)
+            press(app.buttons["home.mark"], app: app)
+            press(app.buttons["home.done"], app: app)
             XCTAssertTrue(app.buttons["review.commit"].isHittable)
             XCTAssertTrue(app.buttons["review.keepSelected"].isHittable)
             let select = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review.select.")).firstMatch
@@ -453,7 +1006,7 @@ final class KachaFlowTests: XCTestCase {
         add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
         if deny.exists { deny.tap() }
         XCTAssertTrue(app.buttons["home.permissionSettings"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["home.swipe"].isEnabled)
+        XCTAssertFalse(app.buttons["home.keep"].exists)
         XCTAssertFalse(app.buttons["home.connect"].exists)
         add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
         app.terminate()
@@ -461,6 +1014,7 @@ final class KachaFlowTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["home.permissionSettings"].waitForExistence(timeout: 10))
         XCTAssertFalse(springboard.alerts.firstMatch.exists, "Denied access must not repeatedly request permission")
+        openSortingTools(app)
         press(app.buttons["home.settings"], app: app)
         let access = app.buttons["Manage photo access"]
         for _ in 0..<5 where !access.isHittable { app.swipeUp() }
@@ -480,7 +1034,7 @@ final class KachaFlowTests: XCTestCase {
             XCTAssertTrue(allow.waitForExistence(timeout: 10))
             guard allow.exists else { return }
             allow.tap()
-            let restored = NSPredicate { _, _ in app.buttons["home.batch"].isEnabled && !app.buttons["home.permissionSettings"].exists }
+            let restored = NSPredicate { _, _ in app.buttons["home.keep"].exists && !app.buttons["home.permissionSettings"].exists }
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: nil)], timeout: 20), .completed)
         }
     }
@@ -490,11 +1044,11 @@ final class KachaFlowTests: XCTestCase {
         app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", "en"]
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
-        press(app.buttons["home.swipe"], app: app)
+        openSortingTools(app)
         press(app.buttons["scope.start"], app: app)
-        press(app.buttons["swipe.delete"], app: app)
-        press(app.buttons["swipe.delete"], app: app)
-        press(app.buttons["workspace.review"], app: app)
+        press(app.buttons["home.mark"], app: app)
+        press(app.buttons["home.mark"], app: app)
+        press(app.buttons["home.done"], app: app)
         XCTAssertTrue(app.buttons["review.commit"].isEnabled)
         XCTAssertEqual(app.staticTexts["review.selectionCount"].label, "2 selected items")
         press(app.buttons["review.selectAll"], app: app)
@@ -503,45 +1057,38 @@ final class KachaFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["review.commit"].isEnabled)
         XCTAssertEqual(app.buttons["review.selectAll"].label, "Deselect all")
         press(app.buttons["review.keepSelected"], app: app)
-        XCTAssertFalse(app.buttons["review.commit"].isEnabled)
+        XCTAssertTrue(app.buttons["review.done"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["review.commit"].exists)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review.select.")).count, 0)
         app.terminate()
         app.launchArguments = ["--offline-demo", "-kacha.language", "en"]
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
+        openSortingTools(app)
         XCTAssertFalse(app.buttons["home.pending"].exists)
     }
 
-    func testSimilarCloudSampleCanBeToggledAndSubmittedFromComparison() {
-        let app = validationApplication()
-        app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", "zh-Hans", "-kacha.appearance", "light"]
-        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
-        app.launch()
-        press(app.buttons["home.batch"], app: app)
+    func testSimilarCloudSampleStaysDeferredUntilSwipedInReview() {
+        let app = launch()
         press(app.buttons["category.similar"], app: app)
         press(app.buttons["scope.start"], app: app)
-        press(app.buttons["workspace.compare.demo-similar-2"], app: app)
-        let local = app.buttons["compare.delete.demo-6"]
-        let cloud = app.buttons["compare.delete.demo-7"]
-        press(local, app: app)
-        press(cloud, app: app)
-        XCTAssertTrue(cloud.isSelected)
-        press(cloud, app: app)
-        XCTAssertFalse(cloud.isSelected)
-        XCTAssertTrue(local.isSelected)
-        press(cloud, app: app)
-        press(app.navigationBars.buttons["完成"], app: app)
-        press(app.buttons["workspace.review"], app: app)
-        XCTAssertEqual(app.staticTexts["review.selectionCount"].label, "已选 2 项")
-        press(app.buttons["review.commit"], app: app)
-        press(app.buttons["确认处理"], app: app)
-        XCTAssertTrue(app.staticTexts["review.result"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["review.result.count"].label, "2 张照片")
-        XCTAssertEqual(app.staticTexts["review.result.percentage"].label, "16.7%")
-        XCTAssertTrue(app.staticTexts["review.result.space"].label.contains("MB"))
-        XCTAssertTrue(app.buttons["review.done"].isHittable)
-        XCTAssertTrue(app.navigationBars["整理结果"].exists)
-        capture(app, "Pixort-zh-Hans-deletion-summary")
+        // The first three photos are the city group. Demo-7 has a cloud preview.
+        for _ in 0..<3 { press(app.buttons["home.keep"], app: app) }
+        press(app.buttons["swipe.later"], app: app)
+        XCTAssertEqual(app.staticTexts["workspace.progress"].label, "Seen 4 / 5")
+        openSortingTools(app)
+        press(app.buttons["home.pending"], app: app)
+        let deferred = app.buttons["review.revisit.demo-7"]
+        XCTAssertTrue(deferred.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["review.select.demo-7"].exists)
+        press(deferred, app: app)
+        let card = app.descendants(matching: .any)["workspace.currentPhoto"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.swipeLeft()
+        let marked = app.buttons["review.select.demo-7"]
+        XCTAssertTrue(marked.waitForExistence(timeout: 5))
+        XCTAssertFalse(marked.isSelected, "A deferred photo still requires explicit confirmation")
+        XCTAssertFalse(app.buttons["review.commit"].isEnabled)
     }
 
     /// Captures the production UI with synthetic artwork for both store localizations.
@@ -551,27 +1098,28 @@ final class KachaFlowTests: XCTestCase {
             app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", language, "-kacha.appearance", "light"]
             app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
             app.launch()
-            XCTAssertTrue(app.buttons["home.swipe"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["home.keep"].waitForExistence(timeout: 10))
             XCTAssertFalse(app.staticTexts["图甄"].exists)
             capture(app, "Store-\(locale)-01-home")
-            press(app.buttons["home.swipe"], app: app)
+            openSortingTools(app)
             capture(app, "Store-\(locale)-02-scope")
             press(app.buttons["scope.start"], app: app)
-            XCTAssertTrue(app.buttons["swipe.keep"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["home.keep"].waitForExistence(timeout: 5))
             capture(app, "Store-\(locale)-03-swipe")
 
-            press(app.buttons["swipe.keep"], app: app)
-            press(app.buttons["swipe.delete"], app: app)
-            press(app.buttons["swipe.delete"], app: app)
-            press(app.buttons["workspace.review"], app: app)
+            press(app.buttons["home.keep"], app: app)
+            press(app.buttons["home.mark"], app: app)
+            press(app.buttons["home.mark"], app: app)
+            press(app.buttons["home.done"], app: app)
             XCTAssertTrue(app.buttons["review.commit"].isEnabled)
-            let estimate = language == "en" ? "to free" : "约可释放"
+            let estimate = language == "en" ? "to free" : "预计腾出"
             XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", estimate)).firstMatch.exists)
             capture(app, "Store-\(locale)-04-review")
 
             app.terminate()
             app.launchArguments.removeAll { $0 == "--reset-demo" }
             app.launch()
+            openSortingTools(app)
             press(app.buttons["home.history"], app: app)
             let overview = language == "en" ? "Overall progress" : "总整理进度"
             XCTAssertTrue(app.staticTexts[overview].exists)
@@ -585,27 +1133,37 @@ final class KachaFlowTests: XCTestCase {
         app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", "en", "-kacha.appearance", "dark"]
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
-        press(app.buttons["home.swipe"], app: app)
+        openSortingTools(app)
         press(app.buttons["category.screenshots"], app: app)
         capture(app, "Experience photo type selection")
         press(app.buttons["scope.start"], app: app)
-        for id in ["swipe.delete", "swipe.keep", "swipe.later", "swipe.protect"] {
+        for id in ["home.mark", "home.keep", "swipe.later", "home.protect"] {
             let button = app.buttons[id]
             XCTAssertTrue(button.isHittable, "\(id) must be reachable without scrolling")
             XCTAssertGreaterThanOrEqual(button.frame.height, 44)
-            XCTAssertLessThanOrEqual(button.frame.maxY, app.buttons["workspace.review"].frame.minY)
+            XCTAssertLessThanOrEqual(button.frame.maxY, app.frame.maxY)
         }
         XCTAssertGreaterThan(app.descendants(matching: .any).matching(identifier: "workspace.currentPhoto").firstMatch.frame.height, 160)
         capture(app, "Experience pinned actions")
-        press(app.buttons["swipe.keep"], app: app)
+        press(app.buttons["home.keep"], app: app)
         XCTAssertTrue(app.staticTexts["workspace.progress"].label.contains("1 / 2"))
-        press(app.buttons["workspace.undo"], app: app)
+        press(app.buttons["home.undoLast"], app: app)
         XCTAssertTrue(app.staticTexts["workspace.progress"].label.contains("0 / 2"))
-        press(app.buttons["swipe.keep"], app: app)
-        press(app.buttons["swipe.keep"], app: app)
-        XCTAssertTrue(app.scrollViews["workspace.complete"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["swipe.delete"].exists)
+        press(app.buttons["home.keep"], app: app)
+        press(app.buttons["home.keep"], app: app)
+        XCTAssertTrue(app.descendants(matching: .any)["workspace.complete"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["home.mark"].exists)
         capture(app, "Experience completion")
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "--reset-demo" }
+        app.launch()
+        XCTAssertTrue(app.buttons["workspace.changePool"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["workspace.currentPhoto"].firstMatch.exists)
+        press(app.buttons["home.undoLast"], app: app)
+        XCTAssertTrue(app.staticTexts["workspace.progress"].wait(for: \.label, toEqual: "Seen 1 / 2", timeout: 5))
+        press(app.buttons["home.mark"], app: app)
+        press(app.buttons["workspace.finish"], app: app)
+        XCTAssertTrue(app.buttons["review.preview.demo-10"].waitForExistence(timeout: 5))
     }
 
     func testRefreshedFlowInBothAppearances() {
@@ -614,19 +1172,19 @@ final class KachaFlowTests: XCTestCase {
             app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", "zh-Hans", "-kacha.appearance", appearance]
             app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
             app.launch()
-            XCTAssertTrue(app.buttons["home.swipe"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["home.keep"].waitForExistence(timeout: 10))
             capture(app, "UI refresh \(appearance) home")
-            press(app.buttons["home.swipe"], app: app)
+            openSortingTools(app)
             capture(app, "UI refresh \(appearance) scope")
             press(app.buttons["scope.location"], app: app)
             XCTAssertTrue(app.textFields["location.search"].exists)
             capture(app, "UI refresh \(appearance) places")
             press(app.buttons["location.apply"], app: app)
             press(app.buttons["scope.start"], app: app)
-            XCTAssertTrue(app.buttons["swipe.keep"].exists)
+            XCTAssertTrue(app.buttons["home.keep"].exists)
             capture(app, "UI refresh \(appearance) workspace")
-            press(app.buttons["swipe.keep"], app: app)
-            press(app.navigationBars.buttons.element(boundBy: 0), app: app)
+            press(app.buttons["home.keep"], app: app)
+            openSortingTools(app)
             XCTAssertTrue(app.buttons["home.resume"].isHittable, "The current task should be immediately reachable")
             capture(app, "UI refresh \(appearance) resume")
             app.terminate()
@@ -635,16 +1193,31 @@ final class KachaFlowTests: XCTestCase {
 
     private func capture(_ app: XCUIApplication, _ name: String) {
         var screenshot = app.screenshot()
-        var previous: Data?
+        var previous = layoutPixels(screenshot)
         let settled = NSPredicate { _, _ in
             screenshot = app.screenshot()
-            let current = screenshot.pngRepresentation
+            guard let current = self.layoutPixels(screenshot) else { return false }
             defer { previous = current }
-            return previous == current
+            guard let previous else { return false }
+            let changed = zip(previous, current).filter { abs(Int($0) - Int($1)) > 8 }.count
+            return changed <= current.count / 100
         }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 8), .completed, name)
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+    }
+
+    /// Compare visible layout, excluding system bars, PNG metadata and subpixel drawing noise.
+    private func layoutPixels(_ screenshot: XCUIScreenshot) -> ArraySlice<UInt8>? {
+        let width = 48, height = 96
+        guard let image = screenshot.image.cgImage,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: width * height))
+        return pixels[(8 * width)..<((height - 8) * width)]
     }
 
     /// Check rendered pixels: accessibility labels alone remain present when the title is invisible.
@@ -655,9 +1228,10 @@ final class KachaFlowTests: XCTestCase {
                 app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", language, "-kacha.appearance", appearance]
                 app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
                 app.launch()
-                press(app.buttons["home.swipe"], app: app)
+                openSortingTools(app)
                 let start = app.buttons["scope.start"]
-                XCTAssertTrue(start.isEnabled)
+                XCTAssertTrue(start.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+                XCTAssertEqual(start.label, language == "en" ? "Start cleanup" : "开始清理")
                 try assertButtonTitleIsRendered(start, name: "Scope start \(appearance) \(language) enabled")
 
                 press(app.buttons["scope.location"], app: app)
@@ -700,7 +1274,7 @@ final class KachaFlowTests: XCTestCase {
         app.launchArguments = ["--reset-demo", "--offline-demo", "--offline-location-fixtures", "-kacha.language", "zh-Hans"]
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
-        press(app.buttons["home.swipe"], app: app)
+        openSortingTools(app)
         press(app.buttons["scope.location"], app: app)
         XCTAssertEqual(app.maps.count, 0)
         let search = app.textFields["location.search"]
@@ -725,7 +1299,7 @@ final class KachaFlowTests: XCTestCase {
         app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", "en"]
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
-        press(app.buttons["home.swipe"], app: app)
+        openSortingTools(app)
         press(app.buttons["scope.location"], app: app)
         XCTAssertEqual(app.maps.count, 0)
         let coverage = app.staticTexts["location.coverage"]
@@ -757,6 +1331,8 @@ final class KachaFlowTests: XCTestCase {
         app.launchArguments = ["--reset-demo", "-kacha.language", "zh-Hans", "-kacha.appearance", "system"]
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
+        openSortingTools(app)
+        revealInScope(app.buttons["home.connect"], app: app)
         XCTAssertTrue(app.buttons["home.connect"].waitForExistence(timeout: 15))
         press(app.buttons["home.connect"], app: app)
         // Do not auto-accept full access. Let the user select a few suitable test photos.
@@ -765,20 +1341,26 @@ final class KachaFlowTests: XCTestCase {
                        "Select test photos in the iPhone permission dialog to continue")
         guard !app.buttons["home.connect"].exists else { return }
         let loadStart = Date()
-        let readyToSort = NSPredicate { _, _ in app.buttons["home.swipe"].exists && app.buttons["home.swipe"].isEnabled }
+        let readyToSort = NSPredicate { _, _ in app.buttons["scope.start"].exists && app.buttons["scope.start"].isEnabled }
         let libraryReady = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: readyToSort, object: nil)], timeout: 180)
         XCTAssertEqual(libraryReady, .completed, "Wait until the real library finishes loading before tapping a disabled entry")
         print("REAL_LIBRARY_LOAD_WAIT_SECONDS: \(Date().timeIntervalSince(loadStart))")
         guard libraryReady == .completed else { return }
-        press(app.buttons["home.swipe"], app: app)
         press(app.buttons["scope.origins"], app: app)
         // Only index the two clearly marked integration fixtures, even if the owner granted full access.
-        let fixtureAlbum = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Kacha Test Photos (safe to delete)")).firstMatch
+        let fixtureAlbum = ProcessInfo.processInfo.environment["PIXORT_OWNED_METADATA_ALBUM_ID"].map {
+            app.buttons["filters.album.\($0)"]
+        } ?? app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Kacha Test Photos (safe to delete)")).firstMatch
+        let countLabel = app.staticTexts["filters.count"]
+        func waitForCount(_ count: Int) -> XCTWaiter.Result {
+            let matches = NSPredicate(format: "label == %@", "符合条件 \(count) 项")
+            return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: matches, object: countLabel)], timeout: 12)
+        }
         for _ in 0..<12 where !fixtureAlbum.exists || !fixtureAlbum.isHittable { app.swipeUp() }
         XCTAssertTrue(fixtureAlbum.exists, "Prepare the opt-in PhotoKit fixtures before this UI test")
         guard fixtureAlbum.exists else { return }
         press(fixtureAlbum, app: app)
-        let isFixtureScope = app.staticTexts["filters.count"].label == "符合条件 2 项"
+        let isFixtureScope = waitForCount(2) == .completed
         XCTAssertTrue(isFixtureScope, "Limit the read-only scan to the two test fixtures")
         guard isFixtureScope else { return }
         let scan = app.buttons["filters.scan"]
@@ -801,8 +1383,7 @@ final class KachaFlowTests: XCTestCase {
         guard firstModel.exists else { return }
         let modelID = firstModel.identifier
         press(firstModel, app: app)
-        let count = app.staticTexts["filters.count"].label
-        XCTAssertEqual(count, "符合条件 1 项", "The model filter must exclude the fixture without camera metadata")
+        XCTAssertEqual(waitForCount(1), .completed, "The model filter must exclude the fixture without camera metadata")
         press(app.buttons["filters.apply"], app: app)
         XCTAssertTrue(app.buttons["scope.start"].isEnabled)
         // Stop before the photo workspace. No personal-photo screenshot attachment is recorded.
@@ -811,10 +1392,10 @@ final class KachaFlowTests: XCTestCase {
         app.launchArguments = ["-kacha.language", "zh-Hans", "-kacha.appearance", "system"]
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
+        openSortingTools(app)
         let restoredLibraryReady = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: readyToSort, object: nil)], timeout: 180)
         XCTAssertEqual(restoredLibraryReady, .completed)
         guard restoredLibraryReady == .completed else { return }
-        press(app.buttons["home.swipe"], app: app)
         press(app.buttons["scope.origins"], app: app)
         for _ in 0..<12 where !fixtureAlbum.exists || !fixtureAlbum.isHittable { app.swipeUp() }
         press(fixtureAlbum, app: app)
@@ -823,7 +1404,7 @@ final class KachaFlowTests: XCTestCase {
         XCTAssertTrue(cachedModel.waitForExistence(timeout: 30), "The camera index must survive relaunch without rescanning")
         guard cachedModel.exists else { return }
         press(cachedModel, app: app)
-        XCTAssertEqual(app.staticTexts["filters.count"].label, count)
+        XCTAssertEqual(waitForCount(1), .completed, "The restored camera index must match the same fixture")
         press(app.buttons["filters.apply"], app: app)
         press(app.navigationBars.buttons.element(boundBy: 0), app: app)
     }
@@ -845,20 +1426,20 @@ final class KachaFlowTests: XCTestCase {
             XCTAssertEqual(toggle.value as? String, expected)
             XCTAssertEqual(picker.exists, enabled)
         }
-        press(app.buttons["home.swipe"], app: app)
         press(app.buttons["scope.start"], app: app)
-        press(app.buttons["swipe.keep"], app: app)
-        press(app.navigationBars.buttons.element(boundBy: 0), app: app)
+        press(app.buttons["home.keep"], app: app)
+        openSortingTools(app)
         press(app.buttons["home.settings"], app: app)
         setBackdrop(true)
         XCTAssertTrue(app.buttons["settings.shuffleBackdrop"].exists)
         setBackdrop(false)
         press(app.buttons["Done"], app: app)
         press(app.buttons["home.resume"], app: app)
-        XCTAssertTrue(app.buttons["workspace.undo"].isEnabled)
+        XCTAssertTrue(app.buttons["home.undoLast"].isEnabled)
         app.terminate()
         app.launchArguments = ["-kacha.language", "en"]
         app.launch()
+        openSortingTools(app)
         press(app.buttons["home.settings"], app: app)
         XCTAssertTrue(toggle.waitForExistence(timeout: 8))
         XCTAssertEqual(toggle.value as? String, "0")
@@ -868,20 +1449,57 @@ final class KachaFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["home.resume"].exists)
     }
 
-    private func launch(largeText: Bool = false) -> XCUIApplication {
+    private func launch(largeText: Bool = false, language: String = "en") -> XCUIApplication {
         let app = validationApplication()
         app.launchEnvironment["PIXORT_PERFORMANCE_VALIDATION"] = "1"
-        app.launchArguments = ["--reset-demo", "-kacha.language", "en"]
+        app.launchArguments = ["--reset-demo", "-kacha.language", language]
         if largeText { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
-        XCTAssertTrue(app.buttons["home.swipe"].waitForExistence(timeout: 10))
+        openSortingTools(app)
+        XCTAssertTrue(app.buttons["scope.start"].waitForExistence(timeout: 10))
         return app
+    }
+
+    func testUnfiledFilterLargeTypeCanBeCleared() {
+        let app = launch(largeText: true)
+        press(app.buttons["scope.origins"], app: app)
+        let unfiled = app.buttons["filters.unfiled"]
+        press(unfiled, app: app)
+        XCTAssertTrue(unfiled.isSelected)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Not in an album large type"; shot.lifetime = .keepAlways; add(shot)
+        press(unfiled, app: app)
+        XCTAssertFalse(unfiled.isSelected)
+        XCTAssertTrue(app.staticTexts["filters.count"].label.contains("12"))
+    }
+
+    func testUnfiledFilterSwitchesAlbumsAndAppliesToSwipeQueue() {
+        let app = launch(language: "zh-Hans")
+        press(app.buttons["scope.origins"], app: app)
+        let unfiled = app.buttons["filters.unfiled"]
+        press(unfiled, app: app)
+        XCTAssertTrue(unfiled.isSelected)
+        XCTAssertTrue(app.staticTexts["filters.count"].label.contains("2"))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Unfiled photos"; shot.lifetime = .keepAlways; add(shot)
+        let travel = app.buttons["filters.album.demo-travel"]
+        for _ in 0..<4 where !travel.isHittable { app.swipeUp() }
+        press(travel, app: app)
+        XCTAssertTrue(travel.isSelected)
+        for _ in 0..<4 where !unfiled.isHittable { app.swipeDown() }
+        XCTAssertFalse(unfiled.isSelected)
+        press(unfiled, app: app)
+        XCTAssertEqual(app.staticTexts["filters.count"].label, "符合条件 2 项")
+        press(app.buttons["filters.apply"], app: app)
+        let count = app.staticTexts["scope.photoCount"]
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "2 项照片", timeout: 5))
+        press(app.buttons["scope.start"], app: app)
+        XCTAssertTrue(app.buttons["home.keep"].waitForExistence(timeout: 8))
     }
 
     func testSourceFiltersAndBatchLabelsSurviveRelaunch() {
         let app = launch()
-        press(app.buttons["home.swipe"], app: app)
         press(app.buttons["scope.origins"], app: app)
         press(app.buttons["filters.camera.camera:apple|iphone 13"], app: app)
         XCTAssertTrue(app.staticTexts["filters.count"].label.contains("1 "))
@@ -898,12 +1516,13 @@ final class KachaFlowTests: XCTestCase {
         press(app.buttons["tagging.apply"], app: app)
         press(app.buttons["Saved from WeChat"], app: app)
         press(app.alerts.buttons["Confirm"], app: app)
-        XCTAssertTrue(app.buttons["scope.origins"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["scope.start"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["tagging.apply"].exists)
         app.terminate()
         app.launchArguments = ["-kacha.language", "zh-Hans", "-kacha.appearance", "dark"]
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
-        press(app.buttons["home.swipe"], app: app)
+        openSortingTools(app)
         press(app.buttons["scope.origins"], app: app)
         let tag = app.buttons["filters.tag.wechat"]
         for _ in 0..<6 where !tag.exists || !tag.isHittable { app.swipeUp() }
@@ -913,68 +1532,55 @@ final class KachaFlowTests: XCTestCase {
         tagShot.name = "Chinese dark source filter after relaunch"; tagShot.lifetime = .keepAlways; add(tagShot)
         press(app.buttons["filters.apply"], app: app)
         press(app.buttons["scope.start"], app: app)
-        XCTAssertFalse(app.buttons["workspace.undo"].isEnabled, "Tagging must not create a cleaning decision")
-        press(app.buttons["swipe.keep"], app: app)
-        XCTAssertTrue(app.buttons["workspace.undo"].isEnabled)
+        XCTAssertFalse(app.buttons["home.undoLast"].isEnabled, "Tagging must not create a cleaning decision")
+        press(app.buttons["home.keep"], app: app)
+        XCTAssertTrue(app.buttons["home.undoLast"].isEnabled)
     }
     private func press(_ element: XCUIElement, app: XCUIApplication, horizontalTapFraction: CGFloat? = nil,
                        file: StaticString = #filePath, line: UInt = #line) {
-        if !element.waitForExistence(timeout: 5) {
-            // SwiftUI List instantiates distant rows only after scrolling.
-            for _ in 0..<6 {
-                if element.exists { break }
-                if app.staticTexts["scope.photoCount"].exists {
-                    scrollScope(app)
-                } else {
-                    app.swipeUp()
-                }
+        if !element.exists && !element.waitForExistence(timeout: 5) {
+            // Never search for a control by swiping an active photo card.
+            if app.staticTexts["scope.photoCount"].exists {
+                revealInScope(element, app: app)
+            } else if !app.descendants(matching: .any)["workspace.currentPhoto"].firstMatch.exists {
+                for _ in 0..<6 where !element.exists { app.swipeUp() }
             }
         }
         XCTAssertTrue(element.exists, file: file, line: line)
         guard element.exists else { return }
-        if element.identifier.hasPrefix("swipe.") {
-            let footer = app.buttons["workspace.review"]
-            for _ in 0..<6 {
-                if element.isHittable && element.frame.maxY <= footer.frame.minY { break }
-                app.scrollViews.firstMatch.swipeUp()
-            }
-        } else if (element.identifier.hasPrefix("scope.") || element.identifier.hasPrefix("category.")), element.identifier != "scope.start" {
-            // List rows may report hittable under either fixed bar. Large rows
-            // need short, bidirectional scrolling so we don't overshoot them.
-            for _ in 0..<6 {
-                let top = app.navigationBars.firstMatch.frame.maxY + 24
-                let bottom = app.staticTexts["scope.photoCount"].frame.minY - 16
-                let frame = element.frame
-                if element.isHittable && frame.midY >= top && frame.maxY <= bottom { break }
-                let origin = app.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: app.frame.midX, dy: (top + bottom) / 2))
-                let distance = min(app.frame.height * 0.25, max(80, abs(frame.midY - (top + bottom) / 2)))
-                let destination = origin.withOffset(CGVector(dx: 0, dy: frame.midY < top ? distance : -distance))
-                origin.press(forDuration: 0.05, thenDragTo: destination)
-            }
-        } else if element.identifier == "workspace.review" || element.identifier == "workspace.undo" {
-            // The footer is fixed. A swipe through the photo card is a decision,
-            // so wait for the footer to settle instead of scrolling the workspace.
-            let reachable = NSPredicate { _, _ in element.isHittable }
+        let identifier = element.identifier
+        if (identifier.hasPrefix("scope.") && identifier != "scope.start") || identifier.hasPrefix("category.")
+            || ["home.resume", "home.history", "home.pending", "home.protected", "home.discovery", "home.throwback", "home.connect"].contains(identifier) {
+            revealInScope(element, app: app)
+        } else if ["home.done", "home.undoLast", "home.keep", "home.mark", "home.protect", "home.tools", "swipe.later", "swipe.keep", "swipe.delete"].contains(identifier) {
+            // Wait for the previous card to leave before using its replacement.
+            let reachable = NSPredicate { _, _ in element.isHittable && element.isEnabled }
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: reachable, object: nil)], timeout: 5),
                            .completed, file: file, line: line)
         } else {
-            // A smaller phone at the largest text size can require several
-            // screens of scrolling, especially after returning to Home.
+            // Returning from a lower Home entry can leave the next control above
+            // the viewport. Scroll toward the target in either direction.
             for _ in 0..<6 {
                 if element.isHittable { break }
-                app.swipeUp()
+                if element.frame.midY < app.frame.midY { app.swipeDown() }
+                else { app.swipeUp() }
             }
         }
         XCTAssertTrue(element.isHittable, file: file, line: line)
-        let animatedDecision = ["swipe.keep", "swipe.delete"].contains(element.identifier)
-        let before = animatedDecision ? app.staticTexts["workspace.progress"].label : ""
+        if identifier == "scope.start" {
+            XCTAssertTrue(element.wait(for: \.isEnabled, toEqual: true, timeout: 5), file: file, line: line)
+        }
+        let animatedDecision = ["home.keep", "home.mark", "swipe.later"].contains(identifier)
+        let progress = app.staticTexts["workspace.progress"]
+        let before = animatedDecision && progress.exists ? progress.label : nil
         if let horizontalTapFraction {
             element.coordinate(withNormalizedOffset: CGVector(dx: horizontalTapFraction, dy: 0.5)).press(forDuration: 0.15)
         } else {
             #if !targetEnvironment(simulator)
-            if ["Done", "完成"].contains(element.label), element.frame.minY < app.frame.height * 0.18 {
-                // Leave room for the device's AssistiveTouch control at the right edge.
+            // Leave room for the device's AssistiveTouch control at the right edge.
+            if element.identifier == "review.keepSelected" {
+                element.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.75)).tap()
+            } else if ["Done", "完成"].contains(element.label), element.frame.minY < app.frame.height * 0.18 {
                 element.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.20)).tap()
             } else {
                 element.press(forDuration: 0.15)
@@ -985,11 +1591,31 @@ final class KachaFlowTests: XCTestCase {
         }
         if animatedDecision {
             let completed = NSPredicate { _, _ in
-                !app.staticTexts["workspace.progress"].exists || app.staticTexts["workspace.progress"].label != before
-                    || app.sheets.count > 0 || app.alerts.count > 0
+                if let before { return !progress.exists || progress.label != before }
+                return !element.exists || element.isEnabled
             }
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: completed, object: nil)], timeout: 5),
                            .completed, "Wait for the card exit to commit its decision", file: file, line: line)
+        }
+    }
+
+    private func revealInScope(_ element: XCUIElement, app: XCUIApplication) {
+        for attempt in 0..<16 {
+            guard app.staticTexts["scope.photoCount"].exists else { return }
+            if !element.exists {
+                if attempt < 8 { scrollScope(app) } else { app.swipeDown() }
+                continue
+            }
+            // SwiftUI can mark rows underneath the dock as hittable.
+            let top = app.navigationBars.firstMatch.frame.maxY + 8
+            let bottom = app.staticTexts["scope.photoCount"].frame.minY - 16
+            let frame = element.frame
+            if element.isHittable && frame.midY >= top && frame.midY <= bottom { return }
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: app.frame.midX, dy: (top + bottom) / 2))
+            let distance = min(app.frame.height * 0.25, max(80, abs(frame.midY - (top + bottom) / 2)))
+            let destination = origin.withOffset(CGVector(dx: 0, dy: frame.midY < top ? distance : -distance))
+            origin.press(forDuration: 0.05, thenDragTo: destination)
         }
     }
 
@@ -1003,11 +1629,10 @@ final class KachaFlowTests: XCTestCase {
     }
     func testEnglishAccessibilityTextCanReachSortingAndReview() {
         let app = launch(largeText: true)
-        XCTAssertTrue(app.buttons["home.swipe"].exists)
-        press(app.buttons["home.swipe"], app: app)
+        XCTAssertTrue(app.buttons["scope.start"].exists)
         press(app.buttons["scope.start"], app: app)
-        press(app.buttons["swipe.delete"], app: app)
-        press(app.buttons["workspace.review"], app: app)
+        press(app.buttons["home.mark"], app: app)
+        press(app.buttons["home.done"], app: app)
         XCTAssertTrue(app.buttons["review.commit"].isEnabled)
         XCTAssertTrue(app.buttons["review.commit"].isHittable)
         let footerTop = app.staticTexts["review.selectionCount"].frame.minY
@@ -1024,6 +1649,7 @@ final class KachaFlowTests: XCTestCase {
             app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", language]
             app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
             app.launch()
+            openSortingTools(app)
             press(app.buttons["home.settings"], app: app)
             for _ in 0..<5 where !app.buttons["settings.privacy"].exists {
                 app.swipeUp()
@@ -1041,11 +1667,10 @@ final class KachaFlowTests: XCTestCase {
         press(app.buttons["home.settings"], app: app)
         press(app.switches["home.offline"], app: app)
         press(app.buttons["Done"], app: app)
-        press(app.buttons["home.swipe"], app: app)
         press(app.buttons["scope.start"], app: app)
         press(app.buttons["swipe.later"], app: app)
-        press(app.buttons["swipe.delete"], app: app)
-        press(app.navigationBars.buttons.element(boundBy: 0), app: app)
+        press(app.buttons["home.mark"], app: app)
+        openSortingTools(app)
         XCTAssertTrue(app.buttons["home.pending"].label.contains("2 items"))
         press(app.buttons["home.settings"], app: app)
         press(app.buttons.matching(NSPredicate(format: "label == %@", "简体中文")).firstMatch, app: app)
@@ -1055,24 +1680,25 @@ final class KachaFlowTests: XCTestCase {
         app.launchArguments = ["-kacha.language", "en"]
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
+        openSortingTools(app)
         XCTAssertTrue(app.buttons["recovery.review"].waitForExistence(timeout: 10))
         press(app.buttons["recovery.review"], app: app)
         XCTAssertTrue(app.buttons["review.commit"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["review.commit"].isEnabled, "Recovered choices must be explicitly reselected")
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review.select.")).count, 2)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review.select.")).count, 1)
+        XCTAssertTrue(app.buttons["review.revisit.demo-2"].exists)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "Recovered choices are unchecked"; shot.lifetime = .keepAlways; add(shot)
     }
 
     func testProtectionSurvivesRelaunchAndOnlyCollectionCanUnlock() {
         let app = launch()
-        press(app.buttons["home.swipe"], app: app)
         press(app.buttons["scope.start"], app: app)
-        XCTAssertEqual(app.buttons["swipe.delete"].label, "Delete")
-        XCTAssertEqual(app.buttons["swipe.keep"].label, "Keep")
-        press(app.buttons["swipe.protect"], app: app)
-        XCTAssertFalse(app.buttons["workspace.undo"].isEnabled, "Protect must not add a reversible decision")
+        XCTAssertEqual(app.buttons["home.mark"].label, "Mark for removal")
+        XCTAssertEqual(app.buttons["home.keep"].label, "Keep")
+        press(app.buttons["home.protect"], app: app)
+        XCTAssertFalse(app.buttons["home.undoLast"].isEnabled, "Protect must not add a reversible decision")
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "Sorting actions with protection"; shot.lifetime = .keepAlways; add(shot)
-        press(app.navigationBars.buttons.element(boundBy: 0), app: app)
+        openSortingTools(app)
         press(app.buttons["home.protected"], app: app)
         let unlock = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "protected.unlock.")).firstMatch
         XCTAssertTrue(unlock.exists)
@@ -1084,6 +1710,7 @@ final class KachaFlowTests: XCTestCase {
         app.launchArguments = ["-kacha.language", "zh-Hans", "--offline-demo"]
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
         app.launch()
+        openSortingTools(app)
         press(app.buttons["home.protected"], app: app)
         XCTAssertTrue(app.buttons[unlockID].exists)
         let collection = XCTAttachment(screenshot: app.screenshot()); collection.name = "Protected collection in Chinese"; collection.lifetime = .keepAlways; add(collection)
@@ -1112,49 +1739,36 @@ final class KachaFlowTests: XCTestCase {
         XCTAssertTrue(picker.waitForExistence(timeout: 8), "Closing the picker must return to settings")
     }
 
-    func testSimilarQuickMissionAlwaysVisibleAndOneTapCleanup() {
-        let app = validationApplication()
-        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
-        app.launchArguments = ["--reset-demo", "-kacha.language", "zh-Hans"]
-        app.launch()
-
-        let similarCard = app.buttons["home.quick.similar"]
-        for _ in 0..<4 where !similarCard.exists || !similarCard.isHittable { app.swipeUp() }
-        XCTAssertTrue(similarCard.waitForExistence(timeout: 5))
-        XCTAssertTrue(similarCard.isEnabled)
-        press(similarCard, app: app)
-
-        // Reason text should not be displayed on similar group cards.
-        XCTAssertFalse(app.staticTexts["已收藏 · 演示分组"].exists)
-        XCTAssertFalse(app.staticTexts["预览可用 · 演示分组"].exists)
-        let quickClean = app.buttons["workspace.similarQuickClean"]
-        XCTAssertTrue(quickClean.waitForExistence(timeout: 5))
-        XCTAssertFalse(quickClean.isEnabled, "One-tap cleanup stays disabled until at least one photo is marked ✕")
-        capture(app, "Similar-X-01-initial")
-
-        // Use "只留推荐" on group 1 (marks non-suggested photos with red ✕),
-        // and manually tap demo-6 in group 2 to mark it with red ✕ (keeping demo-7).
-        let markGroup1 = app.buttons["workspace.markOthers.demo-similar-1"]
-        XCTAssertTrue(markGroup1.waitForExistence(timeout: 5))
-        press(markGroup1, app: app)
-        let markDemo6 = app.buttons["photo.demo-6"]
-        for _ in 0..<3 where !markDemo6.exists || !markDemo6.isHittable { app.swipeUp() }
-        press(markDemo6, app: app)
-        XCTAssertTrue(markDemo6.isSelected)
-        XCTAssertTrue(quickClean.isEnabled)
-        capture(app, "Similar-X-02-marked-x")
-
-        press(quickClean, app: app)
-        press(app.buttons["确认清理"], app: app)
-        XCTAssertTrue(app.staticTexts["本轮已完成"].waitForExistence(timeout: 8))
-        capture(app, "Similar-X-03-after-cleanup")
-
-        // Return to Home: "相似速清" must still be shown, now disabled / grayed out with "暂无相似照片".
-        press(app.navigationBars.buttons.element(boundBy: 0), app: app)
-        for _ in 0..<4 where !similarCard.exists { app.swipeUp() }
-        XCTAssertTrue(similarCard.waitForExistence(timeout: 5))
-        XCTAssertFalse(similarCard.isEnabled, "Similar quick mission must stay visible and disabled when 0 groups remain")
-        XCTAssertTrue(similarCard.label.contains("暂无相似照片"))
-        capture(app, "Similar-X-04-home-disabled")
+    func testSimilarAndDuplicatePoolsUseIndividualSwipeDecisions() {
+        for (category, expectedCount, firstID) in [("similar", 5, "demo-5"), ("duplicates", 2, "demo-2")] {
+            let app = launch(language: "zh-Hans")
+            press(app.buttons["category.\(category)"], app: app)
+            XCTAssertTrue(app.staticTexts["scope.photoCount"].wait(for: \.label, toEqual: "\(expectedCount) 项照片", timeout: 5))
+            press(app.buttons["scope.start"], app: app)
+            let progress = app.staticTexts["workspace.progress"]
+            XCTAssertTrue(progress.wait(for: \.label, toEqual: "已看 0 / \(expectedCount)", timeout: 5))
+            XCTAssertFalse(app.segmentedControls["workspace.mode"].exists)
+            XCTAssertFalse(app.buttons["similar.save"].exists)
+            press(app.buttons["workspace.compare"], app: app)
+            XCTAssertTrue(app.buttons["group.close"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["similar.keepAll"].exists)
+            XCTAssertFalse(app.buttons["similar.mark.\(firstID)"].exists)
+            attachDesignScreenshot("Pool-\(category)-read-only")
+            press(app.buttons["group.close"], app: app)
+            XCTAssertEqual(progress.label, "已看 0 / \(expectedCount)")
+            XCTAssertFalse(app.buttons["home.undoLast"].isEnabled)
+            let card = app.descendants(matching: .any)["workspace.currentPhoto"].firstMatch
+            card.swipeLeft()
+            XCTAssertTrue(progress.wait(for: \.label, toEqual: "已看 1 / \(expectedCount)", timeout: 5))
+            press(app.buttons["home.done"], app: app)
+            XCTAssertTrue(app.buttons["review.preview.\(firstID)"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.staticTexts["review.selectionCount"].label, "已选 1 项")
+            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review.preview.")).count, 1)
+            press(app.buttons["review.commit"], app: app)
+            press(app.alerts.buttons["确认处理"], app: app)
+            XCTAssertTrue(app.staticTexts["review.result.count"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.staticTexts["review.result.count"].label, "1 张照片")
+            app.terminate()
+        }
     }
 }

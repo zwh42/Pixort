@@ -68,7 +68,10 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
     private let neighborLimit = 30
     private let batchTargetSize = 120
     private let compactThreshold = 600
-    private let concurrentExtractionLimit = 4
+    private var concurrentExtractionLimit: Int {
+        if !SortingEnergy.permitsAnalysis { return 1 }
+        return ProcessInfo.processInfo.thermalState == .fair ? 2 : 4
+    }
 
     private struct PixelDimensions: Hashable {
         let width: Int
@@ -179,6 +182,15 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
         var processed = 0
         var unavailable = 0
         var cloudUnavailable = 0
+        // Backfill legacy fingerprints only for plausible short bursts, locally.
+        // Preserve all previously archived Vision features and original digests.
+        var burstIDs = Set<String>()
+        for (a,b) in zip(items, items.dropFirst()) {
+            if let t = a.createdAt, let u = b.createdAt, u.timeIntervalSince(t) <= 6,
+               !a.isVideo, !b.isVideo, !a.isScreenshot, !b.isScreenshot {
+                burstIDs.insert(a.id); burstIDs.insert(b.id)
+            }
+        }
         var activeBlocks = loaded.preservedRecords.isEmpty ? [String: PhotoSimilarityBlockCache]() : blockCaches
         var stateDirty = !loaded.perAssetIDs.isEmpty
         var dirtySinceCompact = loaded.perAssetIDs.count
@@ -195,6 +207,8 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                     if loaded.perAssetIDs.contains(item.id) { return false }
                     guard let record = records[item.id] else { return false }
                     if needsLocalOriginalProbe(record, for: item) || needsFeatureCheck(record) { return false }
+                    if burstIDs.contains(item.id), record.feature != nil, record.fingerprintChecked != true,
+                       resources is PhotoKitAnalysisResources { return false }
                 }
                 return true
             }()
@@ -210,7 +224,6 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
 
         // 1. Instant resume: apply already-completed blocks directly from the compact index
         // without touching PhotoKit or unarchiving Vision features.
-        var featureCache: [String: VNFeaturePrintObservation] = [:]
         var cloudOriginalCandidates = Set<String>()
 
         for block in cachedBlocks {
@@ -292,42 +305,31 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                 }
             }
 
-            if !probeTargets.isEmpty && !Task.isCancelled {
-                let useConcurrency = probeTargets.count >= 6
-                if useConcurrency {
-                    let probeResults = await fetchLocalOriginalsConcurrently(
-                        probeTargets, resources: resources, access: access, limit: concurrentExtractionLimit
-                    )
-                    for item in probeTargets {
-                        if Task.isCancelled { break }
-                        guard let local = probeResults[item.id] else { continue }
-                        var record = records[item.id] ?? PhotoAnalysisRecord(item: item)
-                        applyLocalOriginalResult(local, to: &record, item: item, access: access)
-                        records[item.id] = record
-                        if record.originalNeedsNetwork { cloudOriginalCandidates.insert(item.id) }
-                        stateDirty = true
-                        dirtySinceCompact += 1
-                        cache.save(record, for: item)
-                        batchCheckpointIDs.append(item.id)
-                        localCheckedCount += 1
-                        access.localCheckProgress(localCheckedCount)
-                    }
-                } else {
-                    for item in probeTargets {
-                        if Task.isCancelled { break }
-                        let local = await resources.original(for: item, allowNetwork: false, access: access)
-                        if Task.isCancelled { break }
-                        var record = records[item.id] ?? PhotoAnalysisRecord(item: item)
-                        applyLocalOriginalResult(local, to: &record, item: item, access: access)
-                        records[item.id] = record
-                        if record.originalNeedsNetwork { cloudOriginalCandidates.insert(item.id) }
-                        stateDirty = true
-                        dirtySinceCompact += 1
-                        cache.save(record, for: item)
-                        batchCheckpointIDs.append(item.id)
-                        localCheckedCount += 1
-                        access.localCheckProgress(localCheckedCount)
-                    }
+            // A time block can contain an entire event. Bound uncheckpointed work
+            // independently of the block length, without cutting similarity edges.
+            let pageSize = 24
+            for start in stride(from: 0, to: probeTargets.count, by: pageSize) {
+                if Task.isCancelled { break }
+                let page = Array(probeTargets[start...].prefix(pageSize))
+                let probes = page.count >= 6 ? await fetchLocalOriginalsConcurrently(
+                    page, resources: resources, access: access, limit: concurrentExtractionLimit
+                ) : [:]
+                for item in page {
+                    if Task.isCancelled { break }
+                    let local: PhotoDigestResult
+                    if let ready = probes[item.id] { local = ready }
+                    else { local = await resources.original(for: item, allowNetwork: false, access: access) }
+                    if Task.isCancelled { break }
+                    var record = records[item.id] ?? PhotoAnalysisRecord(item: item)
+                    applyLocalOriginalResult(local, to: &record, item: item, access: access)
+                    records[item.id] = record
+                    if record.originalNeedsNetwork { cloudOriginalCandidates.insert(item.id) }
+                    stateDirty = true
+                    dirtySinceCompact += 1
+                    cache.save(record, for: item)
+                    batchCheckpointIDs.append(item.id)
+                    localCheckedCount += 1
+                    access.localCheckProgress(localCheckedCount)
                 }
             }
 
@@ -338,45 +340,45 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
 
             // Sub-phase B: Local-thumbnail-first Vision feature extraction (concurrent for real batches)
             // followed by deterministic per-block clustering.
-            var featureTargets: [PhotoItem] = []
-            for item in batchItems {
-                var record = records[item.id] ?? PhotoAnalysisRecord(item: item)
-                if let data = record.feature {
-                    if let unarchived = try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data) {
-                        featureCache[item.id] = unarchived
-                    } else {
-                        // A bad archive is a miss, never a silently lost similarity check.
-                        record.feature = nil
-                        record.featureChecked = false
-                        records[item.id] = record
-                    }
-                }
-                if needsFeatureCheck(record) {
-                    featureTargets.append(item)
-                }
-            }
-
             var prefetchedFeatures: [String: PhotoFeatureResult] = [:]
-            if featureTargets.count >= 6 && !Task.isCancelled {
-                prefetchedFeatures = await fetchLocalFeaturesConcurrently(
-                    featureTargets, resources: resources, access: access, limit: concurrentExtractionLimit
-                )
-            }
-
             for block in batch {
                 if Task.isCancelled { break }
                 var recent: [FeatureRecord] = []
                 var blockClusters: [[String]] = []
                 var blockCompleted = true
 
-                for item in block.items {
+                for (offset, item) in block.items.enumerated() {
+                    if Task.isCancelled { blockCompleted = false; break }
+                    if offset.isMultiple(of: pageSize) {
+                        prefetchedFeatures.removeAll(keepingCapacity: true)
+                        let page = block.items[offset...].prefix(pageSize).filter { candidate in
+                            guard let cached = records[candidate.id] else { return true }
+                            return needsFeatureCheck(cached)
+                        }
+                        if page.count >= 6 {
+                            prefetchedFeatures = await fetchLocalFeaturesConcurrently(
+                                Array(page), resources: resources, access: access, limit: concurrentExtractionLimit)
+                        }
+                    }
                     if Task.isCancelled { blockCompleted = false; break }
                     var record = records[item.id] ?? PhotoAnalysisRecord(item: item)
-                    var feature = featureCache[item.id]
-                    if feature == nil, let data = record.feature {
+                    var feature: VNFeaturePrintObservation?
+                    if let data = record.feature {
                         feature = try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data)
-                        if let feature { featureCache[item.id] = feature }
-                        else { record.featureChecked = false }
+                        if feature == nil {
+                            record.feature = nil
+                            record.featureChecked = false
+                        } else if record.fingerprintChecked != true, burstIDs.contains(item.id),
+                                  let kit = resources as? PhotoKitAnalysisResources {
+                            record.fingerprint = await kit.localFingerprint(for: item, access: access)
+                            if Task.isCancelled { blockCompleted = false; break }
+                            record.fingerprintChecked = true
+                            records[item.id] = record
+                            cache.save(record, for: item)
+                            batchCheckpointIDs.append(item.id)
+                            stateDirty = true
+                            dirtySinceCompact += 1
+                        }
                     }
                     if needsFeatureCheck(record) {
                         var result: PhotoFeatureResult
@@ -392,8 +394,9 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                             if downloaded.feature != nil { result = downloaded }
                         }
                         if Task.isCancelled { blockCompleted = false; break }
+                        record.fingerprint = result.fingerprint
+                        record.fingerprintChecked = true
                         feature = result.feature
-                        if let feature { featureCache[item.id] = feature }
                         record.feature = feature.flatMap { try? NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true) }
                         record.featureChecked = record.feature != nil || result.needsNetwork || item.isVideo || item.createdAt == nil
                         record.featureNeedsNetwork = result.needsNetwork && feature == nil
@@ -406,7 +409,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                     }
                     if let digest = record.digest { hashes[digest, default: []].append(item.id) }
                     if let feature {
-                        appendSimilarCandidate(item, feature: feature, recent: &recent, clusters: &blockClusters)
+                        appendSimilarCandidate(item, feature: feature, fingerprint: record.fingerprint, recent: &recent, clusters: &blockClusters)
                     }
                     if !hasUniqueDimensions(item) && record.digest == nil && record.originalNeedsNetwork {
                         cloudOriginalCandidates.insert(item.id)
@@ -454,7 +457,6 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                 candidates: cloudOriginalCandidates,
                 dimensionBuckets: dimensionBuckets,
                 records: &records,
-                featureCache: &featureCache,
                 resources: resources,
                 access: access,
                 hashes: &hashes,
@@ -517,34 +519,9 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
         access: PhotoAnalysisAccess,
         limit: Int
     ) async -> [String: PhotoDigestResult] {
-        var results: [String: PhotoDigestResult] = [:]
-        results.reserveCapacity(targets.count)
-        await withTaskGroup(of: (String, PhotoDigestResult)?.self) { group in
-            var nextIndex = 0
-            let initial = min(limit, targets.count)
-            for _ in 0..<initial {
-                let item = targets[nextIndex]
-                nextIndex += 1
-                group.addTask(priority: .utility) {
-                    guard !Task.isCancelled else { return nil }
-                    let result = await resources.original(for: item, allowNetwork: false, access: access)
-                    return Task.isCancelled ? nil : (item.id, result)
-                }
-            }
-            while let completed = await group.next() {
-                if let (id, result) = completed { results[id] = result }
-                if nextIndex < targets.count && !Task.isCancelled {
-                    let item = targets[nextIndex]
-                    nextIndex += 1
-                    group.addTask(priority: .utility) {
-                        guard !Task.isCancelled else { return nil }
-                        let result = await resources.original(for: item, allowNetwork: false, access: access)
-                        return Task.isCancelled ? nil : (item.id, result)
-                    }
-                }
-            }
+        await mapConcurrently(targets, limit: limit) { item in
+            await resources.original(for: item, allowNetwork: false, access: access)
         }
-        return results
     }
 
     private func fetchLocalFeaturesConcurrently(
@@ -553,31 +530,36 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
         access: PhotoAnalysisAccess,
         limit: Int
     ) async -> [String: PhotoFeatureResult] {
-        var results: [String: PhotoFeatureResult] = [:]
+        await mapConcurrently(targets, limit: limit) { item in
+            await resources.feature(for: item, allowNetwork: false, access: access)
+        }
+    }
+
+    /// Bounded sliding-window worker pool used by both original hashing and Vision extraction.
+    private func mapConcurrently<Value: Sendable>(
+        _ targets: [PhotoItem],
+        limit: Int,
+        transform: @escaping @Sendable (PhotoItem) async -> Value
+    ) async -> [String: Value] {
+        var results: [String: Value] = [:]
         results.reserveCapacity(targets.count)
-        await withTaskGroup(of: (String, PhotoFeatureResult)?.self) { group in
+        await withTaskGroup(of: (String, Value)?.self) { group in
             var nextIndex = 0
-            let initial = min(limit, targets.count)
-            for _ in 0..<initial {
+            let initial = min(max(1, limit), targets.count)
+            func enqueueNext() {
+                guard nextIndex < targets.count, !Task.isCancelled else { return }
                 let item = targets[nextIndex]
                 nextIndex += 1
                 group.addTask(priority: .utility) {
                     guard !Task.isCancelled else { return nil }
-                    let result = await resources.feature(for: item, allowNetwork: false, access: access)
-                    return Task.isCancelled ? nil : (item.id, result)
+                    let value = await transform(item)
+                    return Task.isCancelled ? nil : (item.id, value)
                 }
             }
+            for _ in 0..<initial { enqueueNext() }
             while let completed = await group.next() {
-                if let (id, result) = completed { results[id] = result }
-                if nextIndex < targets.count && !Task.isCancelled {
-                    let item = targets[nextIndex]
-                    nextIndex += 1
-                    group.addTask(priority: .utility) {
-                        guard !Task.isCancelled else { return nil }
-                        let result = await resources.feature(for: item, allowNetwork: false, access: access)
-                        return Task.isCancelled ? nil : (item.id, result)
-                    }
-                }
+                if let (id, value) = completed { results[id] = value }
+                enqueueNext()
             }
         }
         return results
@@ -590,7 +572,6 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
         candidates: Set<String>,
         dimensionBuckets: [PixelDimensions: [PhotoItem]],
         records: inout [String: PhotoAnalysisRecord],
-        featureCache: inout [String: VNFeaturePrintObservation],
         resources: any PhotoAnalysisResources,
         access: PhotoAnalysisAccess,
         hashes: inout [String: [String]],
@@ -600,12 +581,10 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
         var mutated = false
 
         func feature(for id: String) -> VNFeaturePrintObservation? {
-            if let cached = featureCache[id] { return cached }
             guard let data = records[id]?.feature,
                   let decoded = try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data) else {
                 return nil
             }
-            featureCache[id] = decoded
             return decoded
         }
 
@@ -789,7 +768,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
 
     private func blockSignature(for items: [PhotoItem]) -> String {
         var hasher = SHA256()
-        hasher.update(data: Data("sim-block-v1\n".utf8))
+        hasher.update(data: Data("sim-block-v2\n".utf8))
         for item in items {
             hasher.update(data: Data(PhotoAnalysisRecord.signature(for: item).utf8))
             hasher.update(data: Data("\n".utf8))
@@ -827,12 +806,14 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
     private struct FeatureRecord {
         var item: PhotoItem
         var feature: VNFeaturePrintObservation
+        var fingerprint: BurstFingerprint?
         var clusterIndex: Int
     }
 
     private func appendSimilarCandidate(
         _ item: PhotoItem,
         feature: VNFeaturePrintObservation,
+        fingerprint: BurstFingerprint?,
         recent: inout [FeatureRecord],
         clusters: inout [[String]]
     ) {
@@ -852,7 +833,10 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                     try feature.computeDistance(&distance, to: candidate.feature)
                 } catch { continue }
             }
-            if distance.isFinite, distance <= similarityThreshold {
+            let closeBurst = distance > similarityThreshold && fingerprint.map { current in
+                candidate.fingerprint.map { current.matches($0, lhs: item, rhs: candidate.item, distance: distance) } ?? false
+            } == true
+            if distance.isFinite, distance <= similarityThreshold || closeBurst {
                 distances[candidate.item.id] = distance
                 possibleClusters.insert(candidate.clusterIndex)
             }
@@ -877,7 +861,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
             index = clusters.count
             clusters.append([item.id])
         }
-        recent.append(FeatureRecord(item: item, feature: feature, clusterIndex: index))
+        recent.append(FeatureRecord(item: item, feature: feature, fingerprint: fingerprint, clusterIndex: index))
         if recent.count > neighborLimit { recent.removeFirst(recent.count - neighborLimit) }
     }
 
@@ -907,7 +891,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
             Double($0.pixelWidth) * Double($0.pixelHeight) < Double(suggested.pixelWidth) * Double(suggested.pixelHeight)
         }) {
             reason += "建议保留分辨率较高的一张。"
-        } else {
+        } else if kind == .duplicate {
             reason += "默认保留一张，请比较后决定。"
         }
         if kind == .similar, members.contains(where: \.isLive) {
@@ -1027,6 +1011,7 @@ struct PhotoDigestResult: Sendable {
 struct PhotoFeatureResult: @unchecked Sendable {
     var feature: VNFeaturePrintObservation?
     var needsNetwork: Bool
+    var fingerprint: BurstFingerprint? = nil
 }
 private typealias DigestResult = PhotoDigestResult
 
@@ -1062,8 +1047,15 @@ final class PhotoKitAnalysisResources: PhotoAnalysisResources, @unchecked Sendab
             return PhotoFeatureResult(feature: nil, needsNetwork: false)
         }
         let result = await thumbnail(for: asset, allowNetwork: allowNetwork, access: access)
-        return PhotoFeatureResult(feature: result.image.flatMap(Self.makeFeature), needsNetwork: result.needsNetwork)
+        return PhotoFeatureResult(feature: result.image.flatMap(Self.makeFeature), needsNetwork: result.needsNetwork,
+                                  fingerprint: result.image?.cgImage.flatMap(BurstFingerprint.init))
     }
+    func localFingerprint(for item: PhotoItem, access: PhotoAnalysisAccess) async -> BurstFingerprint? {
+        guard let asset = assets[item.id], !Task.isCancelled else { return nil }
+        let result = await thumbnail(for: asset, allowNetwork: false, access: access)
+        return result.image?.cgImage.flatMap(BurstFingerprint.init)
+    }
+
     private struct ImageResult { var image: UIImage?; var needsNetwork: Bool }
 
     private static func needsNetwork(_ error: Error?) -> Bool {
@@ -1293,7 +1285,7 @@ private final class PhotoContentDigest: @unchecked Sendable {
     }
 }
 
-private extension UIImage.Orientation {
+extension UIImage.Orientation {
     var analysisOrientation: CGImagePropertyOrientation {
         switch self {
         case .up: .up

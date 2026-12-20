@@ -159,15 +159,11 @@ struct LocationScopePreviewInput: Sendable {
 
     func summarize(baseScope: PhotoScope, draft: PhotoPlaceScope, hasFilter: Bool,
                    calendar: Calendar = .current) -> LocationScopePreviewSummary? {
-        let excluded = protection.ids(for: source)
-        var items: [PhotoItem] = []
-        items.reserveCapacity(photos.count)
-        for photo in photos where !excluded.contains(photo.id) {
-            guard !Task.isCancelled else { return nil }
-            var item = places.applying(to: origins.applying(to: photo, source: source), source: source)
-            if source == .system { item = contentIndex.applying(to: item) }
-            items.append(item)
-        }
+        let catalog = PhotoCatalog(
+            photos: photos, source: source, protection: protection,
+            origins: origins, places: places, contentIndex: contentIndex
+        )
+        guard let items = catalog.activePhotos(checkCancellation: true) else { return nil }
         guard !Task.isCancelled else { return nil }
         var base = baseScope
         base.location = nil; base.place = nil

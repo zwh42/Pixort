@@ -299,4 +299,80 @@ final class DomainTests: XCTestCase {
         let afterHandled = PhotoJoyInsights.throwback(in: [shot, live, video], handled: ["s", "l"], now: now, calendar: utcCalendar)
         XCTAssertNil(afterHandled)
     }
+
+    func testSwipeWindowSkipsDecidedPhotosAndStopsAtThreeUpcomingCards() {
+        var task = session(["a", "b", "c", "d", "e", "f", "g", "h"])
+        task.setDecision(.keep, for: ["a"])
+        task.setDecision(.later, for: ["c"])
+        task.setDecision(.delete, for: ["d"])
+        let progress = task.progressSnapshot()
+        XCTAssertEqual(task.firstUndecidedID, "b")
+        XCTAssertEqual(progress.firstRemainingID, task.firstUndecidedID)
+        XCTAssertEqual(progress.upcomingIDs, ["e", "f", "g"])
+        XCTAssertEqual(progress.remainingCount, 5)
+        task.recordDeleted(["d"])
+        task.setDecision(.keep, for: ["b", "e", "f", "g"])
+        XCTAssertEqual(task.firstUndecidedID, "h")
+        XCTAssertTrue(task.progressSnapshot().upcomingIDs.isEmpty)
+        task.undo()
+        XCTAssertEqual(task.progressSnapshot().upcomingIDs, ["e", "f", "g"])
+    }
+
+    func testSessionProgressSnapshotAndHomeDispositionHideCompletedRounds() {
+        var task = session(["a", "b", "c"])
+        var snap = task.progressSnapshot()
+        XCTAssertEqual(snap.remainingCount, 3)
+        XCTAssertEqual(snap.firstRemainingID, "a")
+        XCTAssertEqual(snap.secondRemainingID, "b")
+        XCTAssertTrue(snap.hasThirdRemaining)
+        XCTAssertEqual(task.homeDisposition, .resumeWorkspace(decided: 0, total: 3, remaining: 3))
+
+        task.setDecision(.keep, for: ["a", "b"])
+        task.setDecision(.delete, for: ["c"])
+        snap = task.progressSnapshot()
+        XCTAssertEqual(snap.decidedCount, 3)
+        XCTAssertEqual(snap.keepCount, 2)
+        XCTAssertEqual(snap.pendingCount, 1)
+        XCTAssertEqual(snap.remainingCount, 0)
+        XCTAssertTrue(snap.isComplete)
+        XCTAssertEqual(task.homeDisposition, .reviewPending(count: 1, decided: 3, total: 3, groupsSimilar: false))
+
+        task.setDecision(.keep, for: ["c"])
+        XCTAssertEqual(task.homeDisposition, .hidden, "A completely kept round should not nag Home to resume")
+    }
+
+    func testHomeMetricsSnapshotComputesMonthsThrowbackAndGroupCountsInOnePass() {
+        let now = date(2026, 9, 10, hour: 12)
+        var shot = photo("shot", at: date(2026, 9, 5))
+        shot.isScreenshot = true
+        let normal = photo("normal", at: date(2026, 9, 6))
+        let protected = photo("protected", at: date(2026, 9, 7))
+        var protection = PhotoProtection()
+        var session: OrganizeSession? = nil
+        var queue = PendingReviewQueue()
+        protection.protect(protected, source: .demo, session: &session, queue: &queue)
+        XCTAssertTrue(protection.contains("protected", source: .demo))
+        XCTAssertFalse(protection.contains("normal", source: .demo))
+
+        let groups = [
+            PhotoGroup(id: "d1", kind: .duplicate, memberIDs: ["shot", "normal"], suggestedKeepID: "normal", reason: ""),
+            PhotoGroup(id: "s1", kind: .similar, memberIDs: ["shot", "normal"], suggestedKeepID: "normal", reason: "")
+        ]
+        var history = OrganizeHistory()
+        history.set(.keep, photo: normal, source: .demo, now: now)
+        let metrics = HomeMetricsSnapshot.compute(
+            photos: [shot, normal, protected],
+            groups: groups,
+            source: .demo,
+            protection: protection,
+            history: history,
+            pendingReviews: []
+        )
+        XCTAssertEqual(metrics.screenshotCount, 1)
+        XCTAssertEqual(metrics.duplicateGroupCount, 1)
+        XCTAssertEqual(metrics.similarGroupCount, 1)
+        XCTAssertEqual(metrics.overview.totalPhotos, 2)
+        XCTAssertEqual(metrics.overview.decidedCount, 1)
+        XCTAssertTrue(metrics.featuredPhotos.isEmpty, "Handled photos, screenshots and protected photos belong outside the invitation")
+    }
 }

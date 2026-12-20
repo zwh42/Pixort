@@ -17,8 +17,10 @@ struct PrivacyPolicyView: View {
                 }
             }
             .font(.body).textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(22)
+            .kachaCard(cornerRadius: 24).padding(14)
         }
+        .background(KachaAmbientBackdrop())
         .navigationTitle(L("隐私政策"))
         .navigationBarTitleDisplayMode(.inline)
     }

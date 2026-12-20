@@ -68,10 +68,16 @@ import UIKit
 
     func test01PrepareOwnedPublicPhotoFixtures() async throws {
         try await requirePermission()
+        var album: PHAssetCollection?
+        var retained: [String: String] = [:]
         if FileManager.default.fileExists(atPath: manifestURL.path) {
-            _ = try manifest()
-            print("PHYSICAL_PHOTO_FIXTURES: reused 6 owned assets")
-            return
+            let previous = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
+            album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [previous.albumID], options: nil).firstObject
+            let visible = PhotoLibraryService().accessibleIDs(Array(previous.ids.values))
+            retained = previous.ids.filter { order.contains($0.key) && visible.contains($0.value) }
+            if retained.count == order.count, album != nil { return }
+            try XCTSkipUnless(PhotoLibraryService().authorization == .authorized,
+                              "Full access is required to distinguish missing fixtures from hidden ones")
         }
         let bundle = Bundle(for: Self.self)
         var data: [String: Data] = [:]
@@ -88,13 +94,20 @@ import UIKit
             }
         }
         data["document"] = try XCTUnwrap(text.jpegData(compressionQuality: 0.95))
-        var ids: [String: String] = [:], albumID = ""
+        var ids = retained, albumID = album?.localIdentifier ?? ""
         let now = Date()
         try await PHPhotoLibrary.shared().performChanges {
-            let album = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: "Pixort Content Tests 2026-11-14 (safe to delete)")
-            albumID = album.placeholderForCreatedAssetCollection.localIdentifier
+            let request: PHAssetCollectionChangeRequest
+            if let album {
+                guard let existing = PHAssetCollectionChangeRequest(for: album) else { return }
+                request = existing
+            } else {
+                request = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: "Pixort Content Tests 2026-11-14 (safe to delete)")
+                albumID = request.placeholderForCreatedAssetCollection.localIdentifier
+                request.addAssets(PHAsset.fetchAssets(withLocalIdentifiers: Array(retained.values), options: nil))
+            }
             var placeholders: [PHObjectPlaceholder] = []
-            for (index, label) in self.order.enumerated() {
+            for (index, label) in self.order.enumerated() where retained[label] == nil {
                 let request = PHAssetCreationRequest.forAsset()
                 let options = PHAssetResourceCreationOptions()
                 let suffix = ["mountains", "document"].contains(label) ? "jpg" : "png"
@@ -105,16 +118,17 @@ import UIKit
                     placeholders.append(placeholder); ids[label] = placeholder.localIdentifier
                 }
             }
-            album.addAssets(placeholders as NSArray)
+            request.addAssets(placeholders as NSArray)
         }
-        let manifest = Manifest(albumID: albumID, ids: ids)
+        let manifest = Manifest(albumID: try XCTUnwrap(albumID.isEmpty ? nil : albumID), ids: ids)
+        XCTAssertEqual(ids.count, order.count)
+        guard ids.count == order.count else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try JSONEncoder().encode(manifest).write(to: manifestURL, options: .atomic)
-        XCTAssertEqual(ids.count, 6)
         _ = try self.manifest()
         try writeMetric("fixtures-summary.json", ["ownedAssetCount": ids.count, "publicOrSyntheticOnly": true,
             "existingAssetsModified": 0, "assetsDeleted": 0])
-        print("PHYSICAL_PHOTO_FIXTURES: created 6 owned public/synthetic assets")
+        print("PHYSICAL_PHOTO_FIXTURES: reused \(retained.count), created \(ids.count - retained.count) owned assets")
     }
 
     func test02RealPhotoKitContentRecognitionCacheAndCategoryScope() async throws {
@@ -236,20 +250,22 @@ import UIKit
     private var disposableURL: URL { directory.appendingPathComponent("owned-deletion-fixture.json") }
     private var disposableHistoryURL: URL { directory.appendingPathComponent("owned-deletion-history.json") }
 
-    func test05PrepareDisposableOwnedPhotoForSystemDeletionUI() async throws {
-        try await requirePermission()
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["PIXORT_OWNED_DELETION_PHASE"] == "prepare")
+    private var deletionBaselineURL: URL { directory.appendingPathComponent("other-owned-before-deletion.json") }
+
+    private func prepareDisposable() async throws -> DisposableFixture {
         if let saved = try? Data(contentsOf: disposableURL),
            let fixture = try? JSONDecoder().decode(DisposableFixture.self, from: saved),
-           let asset = PHAsset.fetchAssets(withLocalIdentifiers: [fixture.id], options: nil).firstObject {
-            XCTAssertTrue(fixture.filename.hasPrefix("PIXORT_DISPOSABLE_VALIDATION_20261114_"))
-            XCTAssertEqual(PHAssetResource.assetResources(for: asset).first?.originalFilename, fixture.filename)
-            return
+           fixture.filename.hasPrefix("PIXORT_DISPOSABLE_VALIDATION_20261114_"),
+           let asset = PHAsset.fetchAssets(withLocalIdentifiers: [fixture.id], options: nil).firstObject,
+           PHAssetResource.assetResources(for: asset).first?.originalFilename == fixture.filename {
+            return fixture
         }
-        let filename = "PIXORT_DISPOSABLE_VALIDATION_20261114_\(UUID().uuidString).jpg"
+        let token = UUID().uuidString
+        let filename = "PIXORT_DISPOSABLE_VALIDATION_20261114_\(token).jpg"
         let image = UIGraphicsImageRenderer(size: CGSize(width: 640, height: 480)).image { context in
             UIColor.white.setFill(); context.fill(CGRect(x: 0, y: 0, width: 640, height: 480))
-            ("PIXORT DISPOSABLE TEST PHOTO\n\nCreated by automated validation\nOnly this photo may be removed\n2026-11-14" as NSString)
+            // Unique pixels prevent PhotoKit from sharing a previous fixture's resource and filename.
+            ("PIXORT DISPOSABLE TEST PHOTO\n\nCreated by automated validation\nOnly this photo may be removed\n\(token)" as NSString)
                 .draw(in: CGRect(x: 30, y: 50, width: 580, height: 380), withAttributes: [
                     .font: UIFont.systemFont(ofSize: 26), .foregroundColor: UIColor.black])
         }
@@ -261,34 +277,42 @@ import UIKit
             request.addResource(with: .photo, data: data, options: options)
             id = request.placeholderForCreatedAsset?.localIdentifier ?? ""
         }
-        XCTAssertFalse(id.isEmpty)
-        XCTAssertFalse(try manifest().ids.values.contains(id))
-        let fixture = DisposableFixture(id: id, filename: filename)
+        let asset = try XCTUnwrap(PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject)
+        XCTAssertEqual(PHAssetResource.assetResources(for: asset).first?.originalFilename, filename)
+        return DisposableFixture(id: id, filename: filename)
+    }
+
+    func test05PrepareDisposableOwnedPhotoForSystemDeletionUI() async throws {
+        try await requirePermission()
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PIXORT_OWNED_DELETION_PHASE"] == "prepare")
+        let recognitionIDs = Set(try manifest().ids.values)
+        let fixture = try await prepareDisposable()
+        XCTAssertFalse(recognitionIDs.contains(fixture.id))
         var history = (try? Data(contentsOf: disposableHistoryURL)).flatMap {
             try? JSONDecoder().decode([DisposableFixture].self, from: $0)
         } ?? []
         if let data = try? Data(contentsOf: disposableURL),
            let previous = try? JSONDecoder().decode(DisposableFixture.self, from: data),
            !history.contains(where: { $0.id == previous.id }) { history.append(previous) }
-        history.append(fixture)
+        if !history.contains(where: { $0.id == fixture.id }) { history.append(fixture) }
+        let otherIDs = history.map(\.id).filter { $0 != fixture.id }
+        let surviving = PhotoLibraryService().accessibleIDs(otherIDs)
+        try JSONEncoder().encode(surviving).write(to: deletionBaselineURL, options: .atomic)
         try JSONEncoder().encode(history).write(to: disposableHistoryURL, options: .atomic)
         try JSONEncoder().encode(fixture).write(to: disposableURL, options: .atomic)
-        let asset = try XCTUnwrap(PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject)
-        XCTAssertEqual(PHAssetResource.assetResources(for: asset).first?.originalFilename, filename)
-        print("PHYSICAL_DISPOSABLE: created one newly owned, labeled photo for the system deletion UI")
     }
 
     func test06SystemDeletionRemovedOnlyDisposableOwnedPhoto() async throws {
         try await requirePermission()
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PIXORT_OWNED_DELETION_PHASE"] == "verify")
         let current = try JSONDecoder().decode(DisposableFixture.self, from: Data(contentsOf: disposableURL))
-        let history = (try? Data(contentsOf: disposableHistoryURL)).flatMap {
-            try? JSONDecoder().decode([DisposableFixture].self, from: $0)
-        } ?? [current]
-        XCTAssertTrue(history.allSatisfy { $0.filename.hasPrefix("PIXORT_DISPOSABLE_VALIDATION_20261114_") })
-        XCTAssertEqual(PHAsset.fetchAssets(withLocalIdentifiers: history.map(\.id), options: nil).count, 0)
+        XCTAssertTrue(current.filename.hasPrefix("PIXORT_DISPOSABLE_VALIDATION_20261114_"))
+        XCTAssertTrue(PhotoLibraryService().accessibleIDs([current.id]).isEmpty)
+        let otherIDs = try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: deletionBaselineURL))
+        XCTAssertFalse(otherIDs.contains(current.id))
+        XCTAssertEqual(PhotoLibraryService().accessibleIDs(Array(otherIDs)), otherIDs)
         _ = try manifest() // All six recognition/cache fixtures must remain accessible.
-        try writeMetric("deletion-summary.json", ["newlyOwnedPhotosRemoved": history.count, "recognitionFixturesPreserved": 6,
+        try writeMetric("deletion-summary.json", ["newlyOwnedPhotosRemoved": 1, "previousTestAssetsPreserved": otherIDs.count, "recognitionFixturesPreserved": 6,
             "existingPersonalAssetsTargeted": 0, "permanentDeletionRequested": false])
         print("PHYSICAL_DELETION: disposable asset absent; all six recognition fixtures preserved")
     }

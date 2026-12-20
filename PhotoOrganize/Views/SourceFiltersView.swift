@@ -1,13 +1,14 @@
 import SwiftUI
-import Observation
+import Photos
 
 struct SourceFiltersView: View {
     @Binding var scope: PhotoScope
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var draft: PhotoScope
-    @State private var preview = SourceFiltersPreviewModel()
+    @State private var preview = AsyncDerivedState<PhotoScope, SourceFiltersPreviewSummary>()
     init(scope: Binding<PhotoScope>) { _scope = scope; _draft = State(initialValue: scope.wrappedValue) }
 
     private func toggle(_ value: String, in values: inout Set<String>?) {
@@ -16,28 +17,52 @@ struct SourceFiltersView: View {
         values = selected.isEmpty ? nil : selected
     }
 
+    private func favoriteChoice(_ option: FavoriteFilter) -> String {
+        guard typeSize.isAccessibilitySize else { return option.title }
+        switch option {
+        case .any: return L("不限")
+        case .only: return L("只看")
+        case .exclude: return L("排除")
+        }
+    }
+
     var body: some View {
         let isTinyLibrary = store.photos.count <= 80
         let summary: SourceFiltersPreviewSummary? = {
             if isTinyLibrary {
                 return store.sourceFiltersPreviewInput().summarize(draft: draft)
             }
-            return preview.summary
+            return preview.output
         }()
         let cameras = summary?.cameras ?? [
             SourceCameraOption(id: CameraMetadata.unknownKey, title: L("未找到设备信息")),
             SourceCameraOption(id: CameraMetadata.unreadKey, title: L("设备信息待读取／暂不可用"))
         ]
         let albums = summary?.albums ?? []
+        let limited = store.source == .system && store.permission != .authorized
+        let indexing = store.source == .system && !store.hasLoadedSystemLibrary && store.loading
         NavigationStack {
             List {
                 Group {
                     Section {
-                        Text(L("同类可多选，条件之间共同生效。数量只包含当前可访问且未受保护的照片。"))
-                            .font(.footnote).foregroundStyle(KachaPalette.secondary)
                         Picker(L("收藏状态"), selection: Binding(get: { draft.favoriteFilter ?? .any }, set: { draft.favoriteFilter = $0 })) {
-                            ForEach(FavoriteFilter.allCases, id: \.self) { Text($0.title).tag($0) }
+                            ForEach(FavoriteFilter.allCases, id: \.self) { option in
+                                Text(favoriteChoice(option)).accessibilityLabel(option.title).tag(option)
+                            }
                         }.accessibilityIdentifier("filters.favorite")
+                        choice(L("未归入相册"),
+                               countText: limited || indexing ? "—" : summary.map { String($0.unfiledCount) } ?? "—",
+                               selected: draft.unfiledOnly == true) {
+                            draft.albumIDs = nil
+                            draft.unfiledOnly = draft.unfiledOnly == true ? nil : true
+                        }
+                        .disabled((limited || indexing) && draft.unfiledOnly != true)
+                        .accessibilityIdentifier("filters.unfiled")
+                    } footer: {
+                        if limited { Text(L("仅能访问部分照片，无法确定哪些照片未归入相册。")) }
+                        else if indexing { Text(L("正在读取相册归属…")) }
+                        else if draft.unfiledOnly == true { Text(L("只统计普通相册。收藏和系统自动分类不影响归属。")) }
+                        else { Text(L("同类可多选，条件之间共同生效。数量只包含当前可访问且未受保护的照片。")) }
                     }
                     Section {
                         choice(L("不限设备"), selected: draft.cameraKeys?.isEmpty != false) { draft.cameraKeys = nil }
@@ -53,15 +78,20 @@ struct SourceFiltersView: View {
                     } header: { Text(L("拍摄设备")) }
                       footer: { Text(store.source == .demo ? L("设备和相册均为演示数据，示意画面不是真实照片。") : L("读取原图中的型号，不下载 iCloud 原图。同型号不代表来自这台手机。")) }
                     Section {
-                        choice(L("不限相册"), selected: draft.albumIDs?.isEmpty != false) { draft.albumIDs = nil }
+                        choice(L("不限相册"), selected: draft.albumIDs?.isEmpty != false && draft.unfiledOnly != true) {
+                            draft.albumIDs = nil
+                            draft.unfiledOnly = nil
+                        }.accessibilityIdentifier("filters.allAlbums")
                         ForEach(albums) { album in
                             choice(store.source == .demo ? L(album.name) : album.name,
                                    countText: summary.map { String($0.albumCounts[album.id, default: 0]) } ?? "—",
                                    selected: draft.albumIDs?.contains(album.id) == true) {
+                                draft.unfiledOnly = nil
                                 toggle(album.id, in: &draft.albumIDs)
                             }
+                            .accessibilityIdentifier("filters.album.\(album.id)")
                         }
-                        if summary != nil && albums.isEmpty { Text(L("当前没有可用相册")).foregroundStyle(KachaPalette.secondary) }
+                        if !limited && !indexing && summary != nil && albums.isEmpty { Text(L("当前没有可用相册")).foregroundStyle(KachaPalette.secondary) }
                     } header: { Text(L("所属相册")) }
                       footer: { Text(L("相册名不代表保存来源；同名相册仍是独立相册。")) }
                     Section {
@@ -78,12 +108,12 @@ struct SourceFiltersView: View {
                       footer: { Text(L("微信、飞书和本机来源由你标记，不根据文件名或设备型号自动猜测。")) }
                     Button(L("清除设备、相册与来源条件"), role: .destructive) {
                         KachaHaptics.selection()
-                        draft.cameraKeys = nil; draft.albumIDs = nil; draft.favoriteFilter = nil; draft.sourceTags = nil
+                        draft.cameraKeys = nil; draft.albumIDs = nil; draft.unfiledOnly = nil; draft.favoriteFilter = nil; draft.sourceTags = nil
                     }
                 }.listRowBackground(KachaPalette.glassRow)
             }
             .kachaList()
-            .navigationTitle(L("设备与来源")).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(typeSize.isAccessibilitySize ? L("筛选") : L("设备与来源")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(L("取消")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -91,17 +121,21 @@ struct SourceFiltersView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Text(L("符合条件 %@ 项", summary.map { String($0.matchingCount) } ?? "—"))
+                Text(L("符合条件 %@ 项", (isTinyLibrary ? summary : preview.output(matching: draft)).map { String($0.matchingCount) } ?? "—"))
                     .font(.subheadline.weight(.semibold)).monospacedDigit()
                     .contentTransition(.numericText())
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
-                    .background(KachaFloatingBarBackground())
+                    .kachaDock()
                     .accessibilityIdentifier("filters.count")
             }
         }
         .task(id: SourceFiltersPreviewRequest(draft: draft, revision: store.scopeRevision), priority: .utility) {
             guard !isTinyLibrary else { return }
-            await preview.update(input: store.sourceFiltersPreviewInput(), draft: draft)
+            let input = store.sourceFiltersPreviewInput()
+            let currentDraft = draft
+            await preview.update(query: currentDraft) {
+                input.summarize(draft: currentDraft)
+            }
         }
         .onDisappear { store.stopMetadataReading() }
         .onChange(of: phase) { _, value in if value != .active { store.stopMetadataReading() } }
@@ -109,10 +143,11 @@ struct SourceFiltersView: View {
     private func choice(_ title: String, countText: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Text(title).foregroundStyle(.primary)
+                Text(title).foregroundStyle(KachaPalette.ink)
                 Spacer()
                 if let countText { Text(countText).monospacedDigit().foregroundStyle(KachaPalette.secondary) }
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(selected ? .primary : .secondary)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? KachaPalette.accent : KachaPalette.tertiary)
             }.frame(minHeight: 30)
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -138,27 +173,6 @@ private struct SourceMetadataScanControls: View {
 private struct SourceFiltersPreviewRequest: Equatable {
     var draft: PhotoScope
     var revision: UInt64
-}
-
-@MainActor @Observable
-private final class SourceFiltersPreviewModel {
-    private(set) var draft: PhotoScope?
-    private(set) var summary: SourceFiltersPreviewSummary?
-
-    func update(input: SourceFiltersPreviewInput, draft: PhotoScope) async {
-        let priority: TaskPriority = self.draft == draft ? .utility : .userInitiated
-        let worker = Task.detached(priority: priority) {
-            input.summarize(draft: draft)
-        }
-        let result = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        guard !Task.isCancelled, let result else { return }
-        if self.draft != draft { self.draft = draft }
-        if summary != result { summary = result }
-    }
 }
 
 struct SourceTagMenu: View {
@@ -219,6 +233,7 @@ struct SourceTaggingView: View {
                     if available.isEmpty { Text(L("当前范围没有照片")) }
                 }.padding()
             }
+            .background(KachaAmbientBackdrop())
             .navigationTitle(L("批量标记来源")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("完成")) { dismiss() } } }
             .safeAreaInset(edge: .bottom) {
@@ -228,7 +243,7 @@ struct SourceTaggingView: View {
                     }
                     Button(L("清除来源标签")) { proposedTag = nil; confirming = true }
                 } label: { Text(L("标记已选 %@ 项", String(allowed.count))).frame(maxWidth: .infinity, minHeight: 44) }
-                    .disabled(allowed.isEmpty).padding().background(KachaFloatingBarBackground())
+                    .disabled(allowed.isEmpty).padding().kachaDock()
                     .accessibilityIdentifier("tagging.apply")
             }
             .alert(L("更新 %@ 项来源标签？", String(allowed.count)), isPresented: $confirming) {

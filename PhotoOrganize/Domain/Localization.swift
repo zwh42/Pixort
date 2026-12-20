@@ -32,17 +32,49 @@ enum Localization {
     }
     static let english = catalog("en")
     static let chinese = catalog("zh-Hans")
+
+    private static let englishSingularRules: [(regex: NSRegularExpression, replacement: String)] = {
+        ["items", "photos", "videos", "groups"].compactMap { noun in
+            let pattern = "(?<![0-9])1 ((?:demo |similar |duplicate |selected |later |matching )?)" + noun + "\\b"
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+            return (regex, "1 $1" + String(noun.dropLast()))
+        }
+    }()
+
+    private static let storedParameterizedKeys: [(key: String, regex: NSRegularExpression)] = {
+        english.keys
+            .filter { $0.contains("%@") }
+            .sorted { $0.count > $1.count }
+            .compactMap { key in
+                let pattern = "^" + key.components(separatedBy: "%@").map(NSRegularExpression.escapedPattern).joined(separator: "([\\s\\S]*?)") + "$"
+                guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+                return (key, regex)
+            }
+    }()
+
+    private static let storedLiteralKeys: [String] = {
+        english.keys
+            .filter { !$0.contains("%@") }
+            .sorted { $0.count > $1.count }
+    }()
+
     static func text(_ key: String, arguments: [String] = [], language: String) -> String {
         let format = (language == "en" ? english[key] : chinese[key]) ?? key
         // Replace placeholders in one pass: user/system text containing %@ cannot be interpreted as a new argument.
-        let pieces = format.components(separatedBy: "%@")
-        var result = pieces[0]
-        for (i, piece) in pieces.dropFirst().enumerated() {
-            result += (i < arguments.count ? arguments[i] : "%@") + piece
+        var result: String
+        if arguments.isEmpty || !format.contains("%@") {
+            result = format
+        } else {
+            let pieces = format.components(separatedBy: "%@")
+            result = pieces[0]
+            for (i, piece) in pieces.dropFirst().enumerated() {
+                result += (i < arguments.count ? arguments[i] : "%@") + piece
+            }
         }
-        if language == "en" {
-            for noun in ["items", "photos", "videos", "groups"] {
-                result = result.replacingOccurrences(of: "(?<![0-9])1 ((?:demo |similar |duplicate |selected |later |matching )?)" + noun + "\\b", with: "1 $1" + noun.dropLast(), options: .regularExpression)
+        if language == "en", result.contains("1 ") {
+            for rule in englishSingularRules {
+                let range = NSRange(result.startIndex..., in: result)
+                result = rule.regex.stringByReplacingMatches(in: result, range: range, withTemplate: rule.replacement)
             }
         }
         return result
@@ -50,16 +82,16 @@ enum Localization {
     /// Older snapshots contain Chinese result strings. Translate those at display time without rewriting saved data.
     static func stored(_ value: String, language: String) -> String {
         if chinese[value] != nil { return text(value, language: language) }
-        for key in english.keys.sorted(by: { $0.count > $1.count }) where key.contains("%@") {
-            let pattern = "^" + key.components(separatedBy: "%@").map(NSRegularExpression.escapedPattern).joined(separator: "([\\s\\S]*?)") + "$"
-            guard let regex = try? NSRegularExpression(pattern: pattern),
-                  let match = regex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) else { continue }
-            let args = (1..<match.numberOfRanges).map { (value as NSString).substring(with: match.range(at: $0)) }
-            return text(key, arguments: args, language: language)
+        let fullRange = NSRange(value.startIndex..., in: value)
+        for entry in storedParameterizedKeys {
+            guard let match = entry.regex.firstMatch(in: value, range: fullRange) else { continue }
+            let nsValue = value as NSString
+            let args = (1..<match.numberOfRanges).map { nsValue.substring(with: match.range(at: $0)) }
+            return text(entry.key, arguments: args, language: language)
         }
         // Analysis reasons consist of a few separately stored sentences.
         var result = value
-        for key in english.keys.sorted(by: { $0.count > $1.count }) where !key.contains("%@") {
+        for key in storedLiteralKeys where result.contains(key) {
             result = result.replacingOccurrences(of: key, with: text(key, language: language))
         }
         return result

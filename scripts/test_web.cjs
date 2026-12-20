@@ -20,14 +20,46 @@ for(const lang of ['zh','en']){
  test(lang+' singleton duplicate excluded',()=>assert.equal(run("filtered({...defaultScope(),category:'duplicate',start:'2026-09-02'}).length"),0));
  test(lang+' invalid coordinates are rejected',()=>assert.ok(run('draft={...defaultScope(),location:true,lat:91};scopeProblem()')));
  test(lang+' invalid date order rejected',()=>assert.ok(run("draft={...defaultScope(),start:'2026-09-02',end:'2026-09-01'};scopeProblem()")));
- run('draft=defaultScope();newTask()');
+ run("draft=defaultScope();newTask();choose('p1','keep',true)");
  test(lang+' selected photo is not deleted',()=>{b.click('decide',{id:'p2',value:'delete'});assert.equal(b.data().deleted.length,0);assert.equal(b.data().queue.p2.intent,'delete')});
  test(lang+' undo restores selection and queue',()=>{b.click('undo');assert.equal(b.data().session.decisions.p2,undefined);assert.equal(b.data().queue.p2,undefined)});
  test(lang+' offline choices saved independently',()=>{run("state.offlineDemo=true;choose('p2','delete',true);choose('p3','later',true)");assert.equal(b.data().queue.p2.reason,'offline');assert.equal(b.data().queue.p3.intent,'later')});
- test(lang+' mode switch preserves all decisions',()=>{const before=b.data().session.decisions;b.click('switch-mode',{mode:'batch'});assert.deepEqual(b.data().session.decisions,before)});
- test(lang+' whole-group selection requires confirmation',()=>{b.click('decide',{id:'p1',value:'delete'});assert.equal(b.data().session.decisions.p1,undefined);assert.equal(run('modalState.type'),'confirm');b.click('dialog-close')});
- test(lang+' detail cannot cover whole-group confirmation',()=>{run("detail('p1')");b.click('detail-decide',{id:'p1',value:'delete'});assert.equal(run('modalState.type'),'confirm');assert.equal(b.data().session.decisions.p1,undefined);b.click('dialog-close')});
- test(lang+' comparison cannot cover whole-group confirmation',()=>{run("compare('similar1')");b.click('group-decide',{id:'p1',value:'delete',group:'similar1'});assert.equal(run('modalState.type'),'confirm');assert.equal(b.data().session.decisions.p1,undefined);b.click('confirm');assert.equal(b.data().session.decisions.p1,'delete');b.click('undo')});
+ test(lang+' stale taps cannot decide unseen or previously reviewed cards',()=>{
+  const previous=b.data();
+  b.click('decide',{id:'p6',value:'delete'});
+  b.click('decide',{id:'p1',value:'delete'});
+  assert.deepEqual(b.data(),previous);
+ });
+ test(lang+' mode and group actions cannot bypass the swipe deck',()=>{
+  const previous=b.data();
+  for(const action of ['switch-mode','select-all','toggle-select','group-decide','keep-only','group-delete-all']){
+   b.click(action,{mode:'batch',id:'p4',value:'delete',group:'similar1'});
+   assert.deepEqual(b.data(),previous);
+   assert.ok(!b.els.dialog.open);
+  }
+ });
+ test(lang+' the detail sheet offers no alternate decision controls',()=>{
+  const previous=b.data();
+  b.click('detail',{id:'p4'});
+  assert.ok(b.els.dialog.open);
+  assert.doesNotMatch(b.els.dialog.innerHTML,/data-action="(?:detail-decide|decide|group-decide|toggle-select)"/);
+  b.click('detail-decide',{id:'p4',value:'delete'});
+  assert.deepEqual(b.data(),previous);
+  b.click('dialog-close');
+ });
+ test(lang+' duplicate groups remain individual decisions until the final review',()=>{
+  const testRun=boot(lang);
+  testRun.run("draft={...defaultScope(),category:'duplicate'};newTask()");
+  testRun.click('decide',{id:'p1',value:'delete'});
+  assert.deepEqual(testRun.data().session.decisions,{p1:'delete'});
+  testRun.click('decide',{id:'p2',value:'delete'});
+  assert.deepEqual(testRun.data().session.decisions,{p1:'delete',p2:'delete'});
+  assert.deepEqual(testRun.data().deleted,[]);
+  assert.ok(!testRun.els.dialog.open);
+  testRun.click('undo');
+  assert.deepEqual(testRun.data().session.decisions,{p1:'delete'});
+  assert.equal(testRun.data().queue.p2,undefined);
+ });
  test(lang+' new task preserves global queue',()=>{run("draft={...defaultScope(),category:'screenshot'};newTask()");b.click('confirm');assert.deepEqual(b.data().session.ids,['p9','p10']);assert.equal(b.data().queue.p2.intent,'delete');assert.equal(b.data().queue.p3.intent,'later')});
  test(lang+' recovered list starts unchecked',()=>{run("goto('queue')");assert.equal(run('reviewSelection.size'),0);assert.match(b.els.app.innerHTML,/id="queue-delete"[^>]*disabled/)});
  let recovery;test(lang+' recovery never deletes automatically',()=>{recovery=boot(lang,b.data());recovery.run('state.offlineDemo=false;showStartupRecovery()');assert.equal(recovery.data().deleted.length,0);assert.equal(recovery.run('modalState.type'),'startup-recovery');recovery.click('dialog-close')});
@@ -37,10 +69,10 @@ for(const lang of ['zh','en']){
  test(lang+' deletion only processes explicitly selected items',()=>{b.click('queue-delete');b.click('confirm');assert.deepEqual(b.data().deleted,['p2']);assert.equal(b.data().queue.p3.intent,'later');assert.equal(b.data().queue.p2,undefined)});
  test(lang+' reload and language change preserve session and queue',()=>{const next=boot(lang==='en'?'zh':'en',b.data());assert.deepEqual(next.data().session,b.data().session);assert.deepEqual(next.data().queue,b.data().queue);assert.deepEqual(next.data().deleted,['p2'])});
  test(lang+' appearance change keeps session, queue, protection and open settings',()=>{run('settings()');const before=b.data();b.click('appearance',{appearance:'dark'});assert.deepEqual(b.data(),before);assert.equal(run('modalState.type'),'settings');assert.equal(b.storage.get('kacha.appearance'),'dark')});
- test(lang+' comparison, detail, result, settings render',()=>{run("compare('duplicate2');detail('p9');settings();about();result();scopePage();work();review();queuePage()")});
+ test(lang+' detail, settings, scope, swipe deck and review render',()=>{run("goto('home');detail('p9');settings();about();result();scopePage();home();review();queuePage()")});
  if(lang==='en'){
   test('English singular and plural',()=>{assert.equal(run("polishCopy('1 photos; 2 group; 11 items; 1 demo photos')"),'1 photo; 2 groups; 11 items; 1 demo photo')});
-  test('English screens contain no Chinese copy',()=>{const html=run("[home(),scopePage(),work(),review(),queuePage(),result()].join('')");assert.doesNotMatch(html,/[\u3400-\u9fff]/)});
+  test('English screens contain no Chinese copy',()=>{const html=run("[home(),scopePage(),review(),queuePage(),result()].join('')");assert.doesNotMatch(html,/[\u3400-\u9fff]/)});
  }
 }
 const legacy={version:1,deleted:[],session:{ids:['p1','p2'],decisions:{p1:'delete',p2:'later'},history:[],cursor:0,scope:{category:'all'},mode:'swipe'}};
@@ -49,17 +81,15 @@ for(const lang of ['zh','en']){
  const b=boot(lang),run=b.run;
  run('draft=defaultScope();newTask()');
  test(lang+' protection overrides delete and keeps other undo',()=>{
-  run("choose('p7','keep');choose('p2','delete');protectPhoto('p2')");
+  run("choose('p1','keep',true);choose('p2','delete',true);protectPhoto('p2')");
   assert.ok(b.data().protected.p2);assert.equal(b.data().queue.p2,undefined);
   assert.equal(run("taskPhotos().some(p=>p.id==='p2')"),false);
-  b.click('undo');assert.ok(b.data().protected.p2);assert.equal(b.data().session.decisions.p7,undefined);assert.equal(b.data().session.decisions.p2,undefined);
+  b.click('undo');assert.ok(b.data().protected.p2);assert.equal(b.data().session.decisions.p1,undefined);assert.equal(b.data().session.decisions.p2,undefined);
  });
  test(lang+' protection excludes candidate counts and singleton groups',()=>{
   assert.equal(run('available().length'),11);assert.equal(run('libraryPhotos().length'),12);
-  run("session().cursor=session().ids.indexOf('p1')");
-  assert.doesNotMatch(run('swipePage()'),/id="compare-current"/);
-  assert.doesNotMatch(run('batchPage()'),/id="compare-duplicate1"/);
-  assert.match(run('batchPage()'),/id="select-p1"/);
+  assert.doesNotMatch(run('home()'),/id="(?:compare-current|mode-batch|select-p1)"/);
+  assert.match(run('home()'),/id="swipe-detail"[^>]*data-id="p1"/);
   assert.equal(run("filtered({...defaultScope(),category:'duplicate'}).some(p=>p.id==='p1'||p.id==='p2')"),false);
   b.click('toggle-select',{id:'p2'});assert.equal(b.data().queue.p2,undefined);
  });
@@ -67,8 +97,9 @@ for(const lang of ['zh','en']){
   run('state.offlineDemo=true;save()');const next=boot(lang==='zh'?'en':'zh',b.data());
   assert.ok(next.data().protected.p2);assert.equal(next.run("available().some(p=>p.id==='p2')"),false);
  });
- test(lang+' new session and bulk selection cannot reinclude protection',()=>{
-  run('draft=defaultScope();newTask()');b.click('confirm');run("chooseMany(session().ids,'delete')");
+ test(lang+' new session and stale decision cannot reinclude protection',()=>{
+  run("draft={...defaultScope(),category:'duplicate'};newTask()");b.click('confirm');
+  b.click('decide',{id:'p2',value:'delete'});
   assert.equal(b.data().session.ids.includes('p2'),false);assert.equal(b.data().queue.p2,undefined);
  });
  test(lang+' unlocking is only offered from protected collection',()=>{
@@ -81,11 +112,11 @@ for(const lang of ['zh','en']){
   run('draft=defaultScope();newTask()');b.click('confirm');assert.ok(b.data().session.ids.includes('p2'));assert.equal(b.data().session.decisions.p2,undefined);
  });
  test(lang+' a stale deletion confirmation cannot delete a protected photo',()=>{
-  const c=boot(lang);c.run("draft=defaultScope();newTask();choose('p2','delete');doDelete();var stale=modalState.callback;protectPhoto('p2');stale()");
+  const c=boot(lang);c.run("draft=defaultScope();newTask();choose('p1','keep',true);choose('p2','delete',true);doDelete();var stale=modalState.callback;protectPhoto('p2');stale()");
   assert.equal(c.data().deleted.includes('p2'),false);assert.ok(c.data().protected.p2);
  });
  test(lang+' stale queue confirmation cannot delete a newly protected item',()=>{
-  const c=boot(lang);c.run("draft=defaultScope();newTask();choose('p2','delete');goto('queue');reviewSelection.add('p2');deleteQueue();var stale=modalState.callback;protectPhoto('p2');stale()");
+  const c=boot(lang);c.run("draft=defaultScope();newTask();choose('p1','keep',true);choose('p2','delete',true);goto('queue');reviewSelection.add('p2');deleteQueue();var stale=modalState.callback;protectPhoto('p2');stale()");
   assert.equal(c.data().deleted.includes('p2'),false);assert.equal(c.data().queue.p2,undefined);
  });
  test(lang+' ordinary demo reset preserves protection',()=>{
@@ -96,14 +127,14 @@ for(const lang of ['zh','en']){
   assert.equal(run('filtered(defaultScope()).length'),0);assert.match(run('scopePage()'),/disabled/);
  });
  test(lang+' protection write failure rolls back session and queue',()=>{
-  const c=boot(lang);c.run("draft=defaultScope();newTask();choose('p2','delete');localStorage.setItem=()=>{throw Error('quota')}");const before=c.data();
+  const c=boot(lang);c.run("draft=defaultScope();newTask();choose('p1','keep',true);choose('p2','delete',true);localStorage.setItem=()=>{throw Error('quota')}");const before=c.data();
   assert.equal(c.run("protectPhoto('p2')"),false);assert.deepEqual(c.data(),before);
  });
  test(lang+' unprotect write failure keeps protection',()=>{
   const c=boot(lang);c.run("protectPhoto('p2');goto('protected');requestUnprotect('p2');localStorage.setItem=()=>{throw Error('quota')}");c.click('confirm');assert.ok(c.data().protected.p2);
  });
  test(lang+' old saved conflicting decisions lose to protection',()=>{
-  const c=boot(lang);c.run("draft=defaultScope();newTask();choose('p2','delete')");const saved=c.data();saved.protected={p2:{protectedAt:new Date().toISOString()}};const next=boot(lang,saved);
+  const c=boot(lang);c.run("draft=defaultScope();newTask();choose('p1','keep',true);choose('p2','delete',true)");const saved=c.data();saved.protected={p2:{protectedAt:new Date().toISOString()}};const next=boot(lang,saved);
   assert.equal(next.data().session.ids.includes('p2'),false);assert.equal(next.data().queue.p2,undefined);next.click('undo');assert.equal(next.data().session.decisions.p2,undefined);
  });
  test(lang+' protected preview has no cleanup or unlock actions',()=>{
@@ -114,6 +145,15 @@ for(const lang of ['zh','en']){
 for(const lang of ['zh','en']){
  const b=boot(lang),run=b.run;
  const ids=expression=>JSON.parse(run(`JSON.stringify(${expression}.map(p=>p.id))`));
+ test(lang+' unfiled excludes known albums and switches back without stale selections',()=>{
+  run('draft=defaultScope()');b.click('source-filters');
+  const album=value=>b.click('filter-option',{field:'albums',value});
+  album('travel');album('unfiled');
+  assert.deepEqual(ids('filtered(filterDraft)'),['p9','p10']);
+  album('saved');assert.equal(run("filterDraft.albums.join()"),'saved');
+  album('unfiled');b.click('filters-apply');
+  assert.deepEqual(ids("filtered(draft,'duplicate')"),['p9','p10']);
+ });
  test(lang+' source filters OR camera models and AND other facets',()=>{
   assert.equal(run("filtered({...defaultScope(),cameras:['iphone17','sony']}).length"),7);
   assert.deepEqual(ids("filtered({...defaultScope(),cameras:['iphone17','sony'],albums:['travel'],favorite:'only',start:'2026-08-03',end:'2026-08-03',location:true})"),['p1','p3']);
@@ -136,7 +176,7 @@ for(const lang of ['zh','en']){
   b.click('source-filters');b.click('filters-clear');b.click('filters-apply');
   assert.equal(run('draft.start'),'2026-08-03');assert.equal(run('draft.cameras.length'),0);
  });
- run("draft=defaultScope();newTask();choose('p2','delete');choose('p3','later')");
+ run("draft=defaultScope();newTask();choose('p1','keep',true);choose('p2','delete',true);choose('p3','later',true)");
  test(lang+' labels are independent of decisions, queue and task snapshot',()=>{
   const before=b.data();run("setSourceTags(['p2'],'wechat');setSourceTags(['p2'],'cameraImport')");
   assert.deepEqual(b.data().sourceTags.p2,['wechat','cameraImport']);
@@ -173,7 +213,7 @@ for(const lang of ['zh','en']){
   assert.deepEqual(b.data().sourceTags.p12,['feishu']);assert.equal(run('filtered(draft).length'),0);
  });
  test(lang+' tag write failure rolls back and keeps batch selection for retry',()=>{
-  const c=boot(lang);c.run("draft=defaultScope();newTask();choose('p2','delete')");
+  const c=boot(lang);c.run("draft=defaultScope();newTask();choose('p1','keep',true);choose('p2','delete',true)");
   c.click('start-tagging');c.click('tagging-toggle',{id:'p2'});c.click('tagging-menu');c.click('tagging-label',{value:'wechat'});
   const before=c.data();c.run("localStorage.setItem=()=>{throw Error('quota')}");c.click('confirm');
   assert.deepEqual(c.data(),before);assert.equal(c.run("tagSelection.has('p2')"),true);assert.equal(c.run('page'),'tagging');
@@ -206,7 +246,7 @@ for(const lang of ['zh','en']){
   assert.equal(run("placeSuggestions(defaultScope())[0].count"),5);
  });
  test(lang+' text place picker clears and never renders coordinate controls',()=>{
-  b.click('choose-mode',{mode:'swipe'});b.click('toggle-location');
+  b.click('nav',{page:'scope'});b.click('toggle-location');
   assert.match(b.els.app.innerHTML,/scope-place-query/);
   assert.doesNotMatch(b.els.app.innerHTML,/scope-lat|scope-lon|scope-radius/);
   b.click('place-preset',{place:'shanghai'});

@@ -19,6 +19,57 @@ final class SmallRoundTests: XCTestCase {
         PhotoGroup(id: id, kind: kind, memberIDs: ids, suggestedKeepID: ids[0], reason: "")
     }
 
+    func testDayContextHonorsCalendarProtectionAndScopeWithoutExpandingGroups() throws {
+        let start = calendar.startOfDay(for: date(2026, 3, 8)) // DST change, 23 hours
+        let end = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: start))
+        let first = PhotoItem(id: "first", createdAt: start, isScreenshot: true)
+        let last = PhotoItem(id: "last", createdAt: end.addingTimeInterval(-1), isScreenshot: true)
+        let hidden = PhotoItem(id: "hidden", createdAt: start, isScreenshot: true)
+        let other = PhotoItem(id: "other", createdAt: start.addingTimeInterval(1))
+        let catalog = PhotoCatalog(photos: [last, hidden, first, other, PhotoItem(id: "next", createdAt: end),
+                                            PhotoItem(id: "prev", createdAt: start.addingTimeInterval(-1)), PhotoItem(id: "unknown")],
+            source: .demo, protection: PhotoProtection(records: [ProtectedPhoto(source: .demo, photo: hidden)]),
+            origins: PhotoOriginIndex(), places: PhotoPlaceIndex(), contentIndex: PhotoContentIndex())
+        XCTAssertEqual(catalog.dayContext(for: first, session: nil, calendar: calendar).map(\.id), ["first", "other", "last"])
+        var session = OrganizeSession(source: .demo, mode: .swipe, scope: PhotoScope(category: .screenshots), photoIDs: ["first"])
+        session.roundPreset = .randomTwenty
+        XCTAssertEqual(catalog.dayContext(for: first, session: session, calendar: calendar).map(\.id), ["first", "last"])
+        session.scope.category = .similar
+        XCTAssertEqual(catalog.dayContext(for: first, session: session, calendar: calendar).map(\.id), ["first"])
+        session.deletedIDs.insert(first.id)
+        XCTAssertTrue(catalog.dayContext(for: first, session: session, calendar: calendar).isEmpty)
+        XCTAssertTrue(catalog.dayContext(for: hidden, session: nil, calendar: calendar).isEmpty)
+    }
+
+    func testSimilarSelectionKeepsUnmarkedPhotosAndPreservesEarlierReview() throws {
+        let members = photos(5)
+        let ids = members.map(\.id)
+        let group = group("g", ids)
+        var session = OrganizeSession(source: .demo, mode: .batch, scope: PhotoScope(category: .similar), photoIDs: ids)
+        // An old keep-only draft, including a deselected keep, must not mark any photos for deletion.
+        let oldDraft = Data(#"{"choices":{"p0":true,"p1":false},"skipped":true}"#.utf8)
+        var draft = try JSONDecoder().decode(SimilarGroupDraft.self, from: oldDraft)
+        session.similarDrafts = [group.id: draft]
+        session.decisions["p4"] = .delete
+        session.inheritedPendingIDs = ["p4"]
+        let epoch = UUID()
+        func selection() -> SimilarGroupSelection {
+            SimilarGroupSelection(group: group, members: members, session: session,
+                                  readable: ["p0", "p1", "p4"], unavailable: ["p3"],
+                                  undeletable: [], previewEpoch: epoch)
+        }
+
+        XCTAssertEqual(selection().plan(.saveChoices).decisions, ["p0": .keep, "p1": .keep, "p2": .keep, "p3": .later])
+        draft.setDecision(.delete, for: "p1")
+        draft.setDecision(.delete, for: "p3")
+        session.similarDrafts?[group.id] = draft
+        let plan = selection().plan(.saveChoices)
+        XCTAssertEqual(plan.decisions, ["p0": .keep, "p1": .delete, "p2": .keep, "p3": .later])
+        session.setDecisions(plan.decisions.mapValues(Optional.some), adoptingInherited: true)
+        XCTAssertEqual(session.similarReviewIDs, ["p1"])
+        XCTAssertEqual(selection().plan(.keepAll).keepCount, 5)
+    }
+
     func testRandomRoundIsStableForPreviewAndContainsTwentyUniquePhotos() {
         let a = RoundPlanner.plan(photos: photos(100), groups: [], scope: PhotoScope(), preset: .randomTwenty,
                                   handled: [], seed: 123)
@@ -30,6 +81,30 @@ final class SmallRoundTests: XCTestCase {
         XCTAssertEqual(Set(a.photoIDs).count, 20)
         XCTAssertEqual(a.photoIDs, b.photoIDs)
         XCTAssertNotEqual(a.photoIDs, c.photoIDs)
+    }
+
+    func testRecentViewingLowersRandomFrequencyAndShortensSmallRounds() throws {
+        let now = Date()
+        let items = photos(80)
+        let recentIDs = Set(items.prefix(40).map(\.id))
+        let viewed = Dictionary(uniqueKeysWithValues: recentIDs.map { ($0, now) })
+        let sampled = (0..<80).flatMap { seed in
+            RoundPlanner.plan(photos: items, groups: [], scope: PhotoScope(), preset: .randomTwenty,
+                              handled: [], seed: UInt64(seed), now: now, viewed: viewed).photoIDs
+        }
+        let repeats = sampled.filter(recentIDs.contains).count
+        XCTAssertGreaterThan(repeats, 0)
+        XCTAssertLessThan(repeats, sampled.count / 3)
+        let small = Array(items[35..<45])
+        let plan = RoundPlanner.plan(photos: small, groups: [], scope: PhotoScope(), preset: .randomTwenty,
+                                     handled: [], seed: 4, now: now, viewed: viewed)
+        XCTAssertEqual(Set(plan.photoIDs), Set(small.suffix(5).map(\.id)))
+        var history = OrganizeHistory()
+        history.recordView(items[0].id, source: .system, at: now)
+        let restored = try JSONDecoder().decode(OrganizeHistory.self, from: JSONEncoder().encode(history))
+        XCTAssertTrue(restored.recentViews(for: .demo).isEmpty)
+        XCTAssertEqual(restored.recentViews(for: .system)[items[0].id], now)
+        XCTAssertTrue(restored.ids(for: .system).isEmpty)
     }
 
     func testVerifiedLocalOriginalsLeadCustomAndRandomRounds() {
@@ -90,6 +165,60 @@ final class SmallRoundTests: XCTestCase {
                                      handled: [], seed: 0, calendar: calendar)
         XCTAssertEqual(Set(plan.photoIDs), ["p0", "p1"])
         XCTAssertEqual(plan.groups.first?.memberIDs, ["p0", "p1"])
+    }
+
+    func testSwipeCountMatchesAvailableCardsAfterApplyingPlaceCameraAndContentFilters() throws {
+        let city = PhotoPlace(names: [PlaceName(level: .city, name: "上海")])
+        let camera = CameraMetadata(status: .identified, make: "Apple", model: "iPhone")
+        let content = PhotoContentClassification(hasPeople: false, tags: [.food])
+        var items = (0..<7).map {
+            PhotoItem(id: "p\($0)", camera: camera, place: city, contentClassification: content)
+        }
+        items[0].place = nil
+        items[1].camera = nil
+        items[2].contentClassification = nil
+        let protection = PhotoProtection(records: [ProtectedPhoto(source: .demo, photo: items[3])])
+        let pending = [
+            PendingReview(source: .demo, photo: items[4], intent: .later, reason: .needsPreview),
+            PendingReview(source: .demo, photo: items[5], intent: .delete, reason: .marked)
+        ]
+        let input = ScopePreviewInput(photos: items, groups: [], source: .demo, protection: protection,
+            origins: PhotoOriginIndex(), places: PhotoPlaceIndex(), contentIndex: PhotoContentIndex(),
+            localOriginals: [:], history: OrganizeHistory(), pendingReviews: pending)
+        let scope = PhotoScope(category: .food, cameraKeys: [camera.key], place: PhotoPlaceScope(query: "上海"))
+        let preview = try XCTUnwrap(input.summarize(scope: scope, preset: .custom, seed: 0))
+        XCTAssertEqual(preview.photoCount, 3)
+        XCTAssertEqual(preview.swipeCount, 1)
+        let plan = RoundPlanner.plan(photos: protection.excluding(items, source: .demo), groups: [], scope: scope,
+                                     preset: .custom, handled: [], seed: 0)
+        let prefilled = RoundPlanner.initialDecisions(for: plan.photoIDs, category: .food, preset: .custom,
+                                                      history: input.history, source: .demo, pendingReviews: pending)
+        XCTAssertEqual(plan.photoIDs.filter { prefilled[$0] == nil }, ["p6"])
+    }
+
+    func testLegacyBatchSessionUsesOnlySavedDecisionsForSwipeProgress() throws {
+        var old = OrganizeSession(source: .demo, mode: .batch, scope: PhotoScope(category: .similar),
+                                  photoIDs: ["a", "b", "c", "d"])
+        old.similarDrafts = ["group": SimilarGroupDraft(decisions: ["d": .delete], skipped: true)]
+        old.decisions = ["a": .delete, "b": .later, "c": .keep]
+        old.inheritedPendingIDs = ["a"]
+        old.historyBaseline = ["b": PhotoHistoryRecord(source: .demo, photo: PhotoItem(id: "b"),
+                                                       status: .later, updatedAt: date())]
+        var restored = try JSONDecoder().decode(OrganizeSession.self, from: JSONEncoder().encode(old))
+        restored.resumeSwiping()
+        XCTAssertEqual(restored.mode, .swipe)
+        XCTAssertEqual(restored.swipeProgress.total, 2)
+        XCTAssertEqual(restored.swipeProgress.seen, 1)
+        XCTAssertEqual(restored.swipeKeepCount, 1)
+        XCTAssertEqual(restored.firstUndecidedID, "d")
+        restored.setDecision(.keep, for: ["d"])
+        XCTAssertEqual(restored.swipeProgress.seen, 2)
+        XCTAssertEqual(restored.homeDisposition, .hidden)
+        XCTAssertEqual(restored.swipeKeepCount, 2)
+        restored.undo()
+        XCTAssertEqual(restored.swipeProgress.seen, 1)
+        restored.excludeFromCleaning(["d"])
+        XCTAssertEqual(restored.swipeProgress.seen, 2)
     }
 
     func testThisMonthIncludesDSTMonthEndButNotNextMonthOrUnknownDate() {
@@ -166,8 +295,306 @@ final class SmallRoundTests: XCTestCase {
 }
 
 #if canImport(UIKit)
+import Metal
+
 @MainActor
 final class SmallRoundStoreTests: XCTestCase {
+    func testThrowbackRefreshesAtMidnightWithoutChangingActiveRound() throws {
+        try withStore { store, _ in
+            let calendar = Calendar.current
+            func day(_ year: Int, _ month: Int, _ day: Int) throws -> Date {
+                try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)))
+            }
+            store.photos = [PhotoItem(id: "before", createdAt: try day(2024, 12, 31)),
+                            PhotoItem(id: "after", createdAt: try day(2025, 1, 1))]
+            store.refreshLibraryDay(now: try day(2025, 12, 31))
+            XCTAssertEqual(store.memoryThrowback?.photos.map(\.id), ["before"])
+            XCTAssertTrue(store.startSession(scope: PhotoScope()))
+            let ids = store.session?.photoIDs
+            let revision = store.scopeRevision
+            store.refreshLibraryDay(now: try day(2025, 12, 31).addingTimeInterval(3600))
+            XCTAssertEqual(store.scopeRevision, revision)
+            store.refreshLibraryDay(now: try day(2026, 1, 1))
+            XCTAssertEqual(store.memoryThrowback?.photos.map(\.id), ["after"])
+            XCTAssertEqual(store.session?.photoIDs, ids)
+        }
+    }
+
+    func testMosaicSamplesOnlyConfirmedIDsInReviewOrder() {
+        let records = (0..<40).map {
+            PendingReview(source: .demo, photo: PhotoItem(id: String($0)), intent: .delete, reason: .marked)
+        }
+        XCTAssertTrue(DeletionMosaic.sample(records: records, selected: []).isEmpty)
+        XCTAssertEqual(DeletionMosaic.sample(records: records, selected: ["17"]).map(\.id), ["17"])
+        let ids = Set(stride(from: 1, to: 40, by: 2).map(String.init))
+        let samples = DeletionMosaic.sample(records: records, selected: ids).map(\.id)
+        XCTAssertEqual(samples, ["1", "5", "9", "15", "19", "23", "29", "33", "39"])
+    }
+
+    func testDeletionTransitionRequiresSuccessAndDoesNotReplayAfterSkip() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = AppStore(snapshotURL: root.appendingPathComponent("state.json"), startServices: false)
+        store.switchToDemo()
+        let transition = DeletionTransition()
+        let photos = Array(store.photos.prefix(5))
+        transition.prepare(photos: photos, store: store)
+        await transition.preparation?.value
+        XCTAssertEqual(transition.image?.width, 384)
+        XCTAssertEqual(transition.phase, .review)
+        if MTLCreateSystemDefaultDevice() != nil { XCTAssertNotNil(transition.frame) }
+        XCTAssertTrue(transition.begin())
+        XCTAssertFalse(transition.begin(), "A second tap cannot start another transaction")
+        transition.resolve(success: false)
+        XCTAssertEqual(transition.phase, .review)
+        XCTAssertNil(transition.image)
+        XCTAssertNil(transition.frame)
+
+        transition.prepare(photos: photos, store: store)
+        await transition.preparation?.value
+        XCTAssertTrue(transition.begin())
+        transition.resolve(success: true)
+        XCTAssertEqual(transition.phase, .dissolving)
+        XCTAssertFalse(transition.begin())
+        transition.discardPreview()
+        transition.resolve(success: true)
+        XCTAssertEqual(transition.phase, .review)
+        XCTAssertNil(transition.frame)
+        XCTAssertNil(transition.image)
+        XCTAssertTrue(store.removedDemoIDs.isEmpty, "Animation must not mutate the library")
+    }
+
+    func testDeletionTransitionSkipsWithoutPreviewAndHonorsBackgroundInterruption() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = AppStore(snapshotURL: root.appendingPathComponent("state.json"), startServices: false)
+        store.switchToDemo()
+        let transition = DeletionTransition()
+        // Reduce Motion bypasses preparation entirely.
+        XCTAssertTrue(transition.begin())
+        transition.resolve(success: true)
+        XCTAssertEqual(transition.phase, .review)
+        transition.prepare(photos: store.photos, store: store)
+        let lateTask = transition.preparation
+        XCTAssertTrue(transition.begin())
+        transition.discardPreview()
+        await lateTask?.value
+        XCTAssertEqual(transition.phase, .submitting)
+        XCTAssertNil(transition.image)
+        XCTAssertNil(transition.frame)
+        transition.resolve(success: true)
+        XCTAssertEqual(transition.phase, .review)
+    }
+
+    func testUndeletableCardCanOnlyBeKeptOrDeferred() throws {
+        try withStore { store, _ in
+            XCTAssertTrue(store.startSession(scope: PhotoScope(category: .screenshots)))
+            let first = try XCTUnwrap(store.homeSwipeIDs().first)
+            store.undeletableIDs = [first]
+            store.decideFromHome(.delete, photoID: first, source: .demo, sessionID: store.session?.id)
+            XCTAssertTrue(store.swipeReviewIDs.isEmpty)
+            XCTAssertEqual(store.homeSwipeIDs().first, first)
+            XCTAssertEqual(store.session?.swipeProgress.seen, 0)
+            store.decideFromHome(.keep, photoID: first, source: .demo, sessionID: store.session?.id)
+            XCTAssertEqual(store.session?.swipeProgress.seen, 1)
+            XCTAssertNotEqual(store.homeSwipeIDs().first, first)
+        }
+    }
+
+    func testSwipeHomeOnlyStartsOnDecisionAndContinuesPastTwenty() throws {
+        try withStore { store, url in
+            let photos = (0..<23).map { PhotoItem(id: "screenshot-\($0)", isScreenshot: true) }
+            store.photos = photos
+            XCTAssertTrue(store.protect(photos[0]))
+            XCTAssertEqual(store.homeSwipeIDs(), ["screenshot-1", "screenshot-2"])
+            XCTAssertNil(store.session)
+            for item in photos[1...20] {
+                store.decideFromHome(.delete, photoID: item.id, source: .demo, sessionID: store.session?.id)
+            }
+            let previousRound = store.session?.id
+            XCTAssertEqual(store.homeSwipeIDs(), ["screenshot-21", "screenshot-22"])
+            store.decideFromHome(.keep, photoID: "screenshot-21", source: .demo, sessionID: previousRound)
+            XCTAssertNotEqual(store.session?.id, previousRound)
+            store.decideFromHome(.delete, photoID: "screenshot-22", source: .demo, sessionID: previousRound)
+            XCTAssertNil(store.decision("screenshot-22"), "An animation from the old round cannot mark a new card")
+            let restored = AppStore(snapshotURL: url, startServices: false)
+            restored.photos = photos
+            XCTAssertEqual(restored.pendingReviews.count, 20)
+            XCTAssertEqual(restored.swipeReviewIDs, Set(photos[1...20].map(\.id)))
+            XCTAssertFalse(restored.finishSwipeRun(), "A page boundary must never discard unresolved choices")
+            XCTAssertEqual(restored.homeSwipeIDs(), ["screenshot-22"])
+            restored.undo()
+            XCTAssertEqual(restored.homeSwipeIDs(), ["screenshot-21", "screenshot-22"])
+        }
+    }
+
+    func testDoneExcludesPriorTasksAndPreservesUnseenCards() throws {
+        try withStore { store, url in
+            let photos = store.photos
+            XCTAssertTrue(store.startSession(mode: .swipe, scope: PhotoScope()))
+            store.decide(.delete, ids: [photos[0].id])
+            store.decide(.later, ids: [photos[1].id])
+            XCTAssertTrue(store.startSession(mode: .swipe, scope: PhotoScope()))
+            store.decide(.delete, ids: [photos[2].id])
+            let advanced = store.session?.id
+            XCTAssertEqual(store.swipeReviewIDs, [photos[2].id])
+            XCTAssertFalse(store.finishSwipeRun())
+            XCTAssertTrue(store.protect(photos[2]))
+            XCTAssertTrue(store.swipeReviewIDs.isEmpty)
+            XCTAssertTrue(store.finishSwipeRun())
+            XCTAssertEqual(store.session?.id, advanced)
+            XCTAssertEqual(store.pendingReviews.map(\.photo.id), [photos[0].id, photos[1].id])
+            let restored = AppStore(snapshotURL: url, startServices: false)
+            XCTAssertTrue(restored.isProtected(photos[2].id))
+            XCTAssertFalse(restored.roundPlan(scope: PhotoScope(), preset: .randomTwenty).photoIDs.contains(photos[2].id))
+            XCTAssertEqual(restored.homeSwipeIDs(), photos[3...4].map(\.id))
+            XCTAssertNil(restored.history.record(photos[3].id, source: .demo))
+        }
+    }
+
+    func testClosingImplicitSwipePreservesKeepsAndRollsBackIfSavingFails() throws {
+        try withStore { store, url in
+            let first = try XCTUnwrap(store.homeSwipeIDs().first)
+            store.decideFromHome(.keep, photoID: first, source: .demo, sessionID: nil)
+            let seen = try XCTUnwrap(store.session?.id)
+            let unseen = store.homeSwipeIDs()
+            try FileManager.default.removeItem(at: url)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            XCTAssertFalse(store.finishSwipeRun())
+            XCTAssertEqual(store.session?.id, seen)
+            try FileManager.default.removeItem(at: url)
+            XCTAssertTrue(store.finishSwipeRun())
+            let restored = AppStore(snapshotURL: url, startServices: false)
+            XCTAssertNil(restored.session)
+            XCTAssertEqual(restored.homeSwipeIDs(), unseen)
+            XCTAssertEqual(restored.history.record(first, source: .demo)?.status, .keep)
+        }
+    }
+
+    func testLegacyComparisonDraftDoesNotReserveOrDecideCardsOnRelaunch() throws {
+        try withStore { store, url in
+            XCTAssertTrue(store.startSession(mode: .batch, scope: PhotoScope(category: .similar)))
+            XCTAssertEqual(store.session?.mode, .swipe)
+            let group = try XCTUnwrap(store.sessionGroups.first)
+            let draft = SimilarGroupDraft(decisions: [group.memberIDs[0]: .delete], skipped: true)
+            store.session?.mode = .batch
+            store.session?.initialSwipeCount = nil
+            store.session?.similarDrafts = [group.id: draft]
+            XCTAssertTrue(store.save())
+            let sessionID = store.session?.id
+            let restored = AppStore(snapshotURL: url, startServices: false)
+            XCTAssertEqual(restored.session?.id, sessionID)
+            XCTAssertEqual(restored.session?.mode, .swipe)
+            XCTAssertEqual(restored.homeSwipeIDs(limit: 20), store.session?.photoIDs)
+            XCTAssertTrue(restored.pendingReviews.isEmpty)
+            for id in restored.homeSwipeIDs(limit: 20) {
+                restored.decideFromHome(.keep, photoID: id, source: .demo, sessionID: sessionID)
+            }
+            XCTAssertEqual(restored.session?.similarDrafts?[group.id], draft)
+            XCTAssertTrue(restored.homeSwipeIDs().isEmpty)
+            XCTAssertTrue(restored.pendingReviews.isEmpty)
+            XCTAssertEqual(restored.session?.homeDisposition, .hidden)
+        }
+    }
+
+    func testFilteredPoolStopsAfterLastSwipeUntilExplicitFinish() throws {
+        try withStore { store, url in
+            let scope = PhotoScope(category: .screenshots)
+            XCTAssertTrue(store.startSession(scope: scope))
+            let ids = store.homeSwipeIDs(limit: 10)
+            XCTAssertEqual(ids, store.photos.filter(\.isScreenshot).map(\.id))
+            let sessionID = store.session?.id
+            let outside = try XCTUnwrap(store.photos.first { !$0.isScreenshot })
+            store.decideFromHome(.delete, photoID: outside.id, source: .demo, sessionID: sessionID)
+            XCTAssertTrue(store.pendingReviews.isEmpty)
+            for id in ids {
+                store.decideFromHome(.keep, photoID: id, source: .demo, sessionID: sessionID)
+            }
+            XCTAssertTrue(store.homeSwipeIDs().isEmpty)
+            XCTAssertEqual(store.session?.swipeProgress.seen, ids.count)
+            let restored = AppStore(snapshotURL: url, startServices: false)
+            XCTAssertTrue(restored.homeSwipeIDs().isEmpty)
+            restored.undo()
+            XCTAssertEqual(restored.homeSwipeIDs(), Array(ids.suffix(1)))
+            XCTAssertTrue(restored.finishSwipeRun())
+            XCTAssertEqual(restored.session?.id, sessionID)
+            restored.decideFromHome(.keep, photoID: try XCTUnwrap(ids.last), source: .demo, sessionID: sessionID)
+            XCTAssertTrue(restored.finishSwipeRun())
+            XCTAssertNil(restored.session)
+            XCTAssertEqual(restored.homeSwipeIDs().first, outside.id)
+        }
+    }
+
+    func testNoAvailableCardsDoesNotReplaceCurrentPoolAndPriorDecisionsAreExcluded() throws {
+        try withStore { store, url in
+            let scope = PhotoScope(category: .screenshots)
+            XCTAssertTrue(store.startSession(scope: scope))
+            let ids = store.homeSwipeIDs()
+            XCTAssertEqual(ids.count, 2)
+            store.decideFromHome(.later, photoID: ids[0], source: .demo, sessionID: store.session?.id)
+            store.decideFromHome(.delete, photoID: ids[1], source: .demo, sessionID: store.session?.id)
+            let original = store.session?.id
+            let preview = try XCTUnwrap(store.scopePreviewInput(preset: .custom)
+                .summarize(scope: scope, preset: .custom, seed: 0))
+            XCTAssertEqual(preview.swipeCount, 0)
+            XCTAssertFalse(store.startSession(scope: scope))
+            XCTAssertEqual(store.session?.id, original)
+            XCTAssertEqual(store.swipeReviewIDs, [ids[1]])
+            XCTAssertTrue(store.startSession(scope: PhotoScope()))
+            XCTAssertEqual(store.session?.swipeProgress.total, store.photos.count - ids.count)
+            XCTAssertEqual(store.session?.swipeProgress.seen, 0)
+            XCTAssertTrue(store.resolveReview(ids[0], decision: .delete))
+            XCTAssertTrue(store.swipeReviewIDs.isEmpty)
+            let restored = AppStore(snapshotURL: url, startServices: false)
+            XCTAssertTrue(restored.swipeReviewIDs.isEmpty)
+            XCTAssertEqual(Set(restored.pendingReviews.map(\.photo.id)), Set(ids))
+            XCTAssertTrue(Set(restored.homeSwipeIDs(limit: 30)).isDisjoint(with: ids))
+        }
+    }
+
+    func testPoolEndsAfterConfirmedDeletionWithoutFallingIntoTheLibrary() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("state.json")
+        let store = AppStore(snapshotURL: url, startServices: false)
+        store.switchToDemo()
+        let camera = try XCTUnwrap(store.photo("demo-8")?.camera)
+        let scope = PhotoScope(category: .food, cameraKeys: [camera.key], place: PhotoPlaceScope(query: "上海"))
+        XCTAssertTrue(store.startSession(scope: scope))
+        XCTAssertEqual(store.homeSwipeIDs(), ["demo-8"])
+        store.decideFromHome(.delete, photoID: "demo-8", source: .demo, sessionID: store.session?.id)
+        XCTAssertFalse(store.finishSwipeRun())
+        let confirmed = await store.commitDeletion(ids: store.swipeReviewIDs)
+        XCTAssertTrue(confirmed)
+        XCTAssertTrue(store.homeSwipeIDs().isEmpty)
+        let restored = AppStore(snapshotURL: url, startServices: false)
+        XCTAssertTrue(restored.homeSwipeIDs().isEmpty)
+        XCTAssertEqual(restored.session?.swipeProgress.seen, 1)
+        XCTAssertEqual(restored.removedDemoIDs, ["demo-8"])
+        XCTAssertTrue(restored.finishSwipeRun())
+        XCTAssertFalse(restored.homeSwipeIDs().isEmpty)
+    }
+
+    func testFeaturedRoundKeepsCoverOrderAndRechecksEligibility() throws {
+        try withStore { store, _ in
+            let now = Date()
+            let photos = (0..<6).map { PhotoItem(id: "card-\($0)", createdAt: now, isScreenshot: $0 == 5) }
+            store.photos = photos
+            store.history.set(.keep, photo: photos[1], source: .demo)
+            XCTAssertTrue(store.protect(photos[3]))
+            let card = store.homeMetrics.featuredPhotos
+            XCTAssertEqual(card.map(\.id), ["card-0", "card-2", "card-4"])
+            XCTAssertTrue(store.startFeaturedSession(card))
+            XCTAssertEqual(store.session?.isFeatured, true)
+            XCTAssertEqual(store.session?.photoIDs, card.map(\.id))
+            store.decide(.later, ids: ["card-2"])
+            XCTAssertFalse(store.startFeaturedSession(card), "A stale cover must not silently open a different set")
+            XCTAssertTrue(store.startFeaturedSession(store.homeMetrics.featuredPhotos))
+            XCTAssertEqual(store.session?.photoIDs, ["card-0", "card-4"])
+            XCTAssertEqual(store.pendingReviews.map { $0.photo.id }, ["card-2"])
+        }
+    }
+
     func testScopePreviewMatchesExistingCountsAndPlansForEveryCategoryAndPreset() throws {
         try withStore { store, _ in
             store.history.set(.keep, photo: try XCTUnwrap(store.photos.first), source: .demo)
@@ -288,10 +715,15 @@ final class SmallRoundStoreTests: XCTestCase {
             let groups = store.sessionGroups
             store.groups = []
             XCTAssertEqual(store.sessionGroups, groups)
-            store.setMode(.batch)
             let restored = AppStore(snapshotURL: url, startServices: false)
             XCTAssertEqual(restored.session?.photoIDs, preview.photoIDs)
-            XCTAssertEqual(restored.session?.mode, .batch)
+            XCTAssertEqual(restored.session?.mode, .swipe)
+            XCTAssertEqual(restored.session?.swipeProgress.total, preview.newCount)
+            XCTAssertEqual(restored.session?.swipeProgress.seen, 0)
+            XCTAssertEqual(restored.session?.swipeKeepCount, 0)
+            XCTAssertTrue(restored.revisitHistory("demo-3"))
+            XCTAssertEqual(restored.session?.swipeProgress.total, preview.newCount + 1)
+            XCTAssertEqual(restored.session?.swipeProgress.seen, 0)
             XCTAssertEqual(restored.sessionGroups, groups)
         }
     }
@@ -307,6 +739,28 @@ final class SmallRoundStoreTests: XCTestCase {
             let restored = AppStore(snapshotURL: url, startServices: false)
             XCTAssertTrue(restored.pendingReviews.isEmpty)
             XCTAssertEqual(restored.history.record("demo-1", source: .demo)?.status, .keep)
+        }
+    }
+
+    func testUnavailableDeferredPhotoCanBeUnlistedWithoutMakingADecision() throws {
+        try withStore { store, url in
+            XCTAssertTrue(store.startSession(scope: PhotoScope()))
+            let original = store.photos
+            let id = try XCTUnwrap(store.homeSwipeIDs().first)
+            store.decide(.later, ids: [id])
+            let record = try XCTUnwrap(store.pendingReviews.first)
+            XCTAssertFalse(store.cancelUnavailableDeferral(record), "An accessible photo should be swiped")
+            store.photos.removeAll { $0.id == id }
+            XCTAssertTrue(store.cancelUnavailableDeferral(record))
+            XCTAssertFalse(store.cancelUnavailableDeferral(record), "Ignore a stale row")
+            XCTAssertNil(store.history.record(id, source: .demo))
+            XCTAssertTrue(store.pendingReviews.isEmpty)
+            XCTAssertTrue(store.swipeReviewIDs.isEmpty)
+            let restored = AppStore(snapshotURL: url, startServices: false)
+            restored.photos = original
+            XCTAssertNil(restored.decision(id))
+            XCTAssertTrue(restored.pendingReviews.isEmpty)
+            XCTAssertEqual(restored.homeSwipeIDs().first, id)
         }
     }
 
@@ -385,9 +839,18 @@ final class SmallRoundStoreTests: XCTestCase {
         store.startSession(mode: .batch, scope: PhotoScope())
         store.decide(.delete, ids: ["demo-1"])
         store.simulateFailure = true
-        await store.commitDeletion(ids: ["demo-1"])
+        var outcomes: [Bool] = []
+        await store.commitDeletion(ids: ["demo-1"]) { outcomes.append($0) }
+        XCTAssertEqual(outcomes, [false])
         XCTAssertEqual(store.history.record("demo-1", source: .demo)?.status, .pendingDeletion)
-        await store.commitDeletion(ids: ["demo-1"])
+        await store.commitDeletion(ids: ["demo-1"]) { success in
+            outcomes.append(success)
+            XCTAssertEqual(store.session?.lastDeletionSummary?.photoCount, 1)
+            XCTAssertTrue(store.pendingReviews.isEmpty)
+        }
+        XCTAssertEqual(outcomes, [false, true])
+        await store.commitDeletion(ids: ["demo-1"]) { outcomes.append($0) }
+        XCTAssertEqual(outcomes, [false, true, false], "An already removed item cannot replay the animation")
         XCTAssertEqual(store.history.record("demo-1", source: .demo)?.status, .deleted)
         XCTAssertEqual(store.monthProgress.reduce(0) { $0 + $1.total }, 12)
         XCTAssertEqual(store.monthProgress.first?.deleted, 1)

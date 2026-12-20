@@ -443,8 +443,14 @@ final class PhotoAnalysisStoreTests: XCTestCase {
         store.decide(.delete, ids: [id])
         store.loading = true
 
-        let confirmed = await store.commitDeletion(ids: [id])
+        var outcomes: [Bool] = []
+        let confirmed = await store.commitDeletion(ids: [id]) { success in
+            outcomes.append(success)
+            XCTAssertFalse(store.deleting)
+            XCTAssertNotNil(store.photo(id), "Release the review screen before the full refresh")
+        }
 
+        XCTAssertEqual(outcomes, [false])
         XCTAssertFalse(confirmed)
         XCTAssertNil(store.photo(id))
         XCTAssertFalse(store.loading)
@@ -1007,45 +1013,76 @@ final class DeviceBackdropValidationTests: XCTestCase {
         XCTAssertNotNil(AppStore(snapshotURL: snapshot, startServices: false).customBackdropImage)
     }
 
-    func testSimilarOneTapCleanupDeletesOnlyMarkedXPhotosAndLeavesUnmarkedIntact() async throws {
+    func testPreviousRoundPendingRequiresRemarkingAndUndoRestoresItsScope() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = AppStore(snapshotURL: directory.appendingPathComponent("state.json"), startServices: false)
         store.switchToDemo(reset: true)
-        XCTAssertTrue(store.startSession(mode: .batch, scope: PhotoScope(category: .similar), preset: .custom))
-        let similarGroups = store.sessionGroups.filter { $0.kind == .similar }
-        XCTAssertGreaterThanOrEqual(similarGroups.count, 2)
-        let firstGroup = similarGroups[0]
-        let secondGroup = similarGroups[1]
+        XCTAssertTrue(store.startSession(mode: .batch, scope: PhotoScope(category: .similar)))
+        let group = try XCTUnwrap(store.sessionGroups.first { $0.memberIDs.count == 3 })
+        let target = try XCTUnwrap(group.memberIDs.first)
+        store.decide(.delete, ids: [target])
+        XCTAssertTrue(store.startSession(mode: .batch, scope: PhotoScope(category: .similar)))
+        let session = try XCTUnwrap(store.session)
+        XCTAssertTrue(session.similarReviewIDs.isEmpty)
+        XCTAssertEqual(store.pendingReviews.map { $0.photo.id }, [target])
+        let readable = Set(group.memberIDs)
+        let unmarked = try XCTUnwrap(store.similarSelection(for: group, readable: readable)).plan(.saveChoices)
+        XCTAssertTrue(store.saveSimilarSelection(unmarked))
+        XCTAssertTrue(store.session?.similarReviewIDs.isEmpty == true)
+        XCTAssertEqual(store.pendingReviews.map { $0.photo.id }, [target])
+        var draft = SimilarGroupDraft()
+        draft.setDecision(.delete, for: target)
+        XCTAssertTrue(store.updateSimilarDraft(draft, groupID: group.id))
+        let plan = try XCTUnwrap(store.similarSelection(for: group, readable: readable)).plan(.saveChoices)
+        XCTAssertTrue(store.saveSimilarSelection(plan))
+        XCTAssertEqual(store.session?.similarReviewIDs, [target])
+        store.undo()
+        XCTAssertTrue(store.session?.similarReviewIDs.isEmpty == true)
+        XCTAssertEqual(store.pendingReviews.map { $0.photo.id }, [target])
+    }
 
-        // Nothing marked ✕ yet -> zero cleanup targets.
-        XCTAssertTrue(store.similarCleanupTargetIDs(in: similarGroups).isEmpty)
-
-        // Use "只留推荐" on group 1 (marks non-suggested with ✕), leave group 2 untouched.
-        store.markNonSuggestedForDeletion(in: firstGroup)
-        let targets = store.similarCleanupTargetIDs(in: similarGroups)
-        let expectedFirstDeletes = firstGroup.memberIDs.filter { $0 != firstGroup.suggestedKeepID }
-        XCTAssertEqual(Set(targets), Set(expectedFirstDeletes))
-        XCTAssertTrue(Set(targets).isDisjoint(with: Set(secondGroup.memberIDs)),
-                      "Unmarked photos in untouched groups must never be deleted")
-
-        // User can also manually toggle ✕ onto the recommended photo and remove ✕ from another photo.
-        let swappedKeep = try XCTUnwrap(expectedFirstDeletes.first)
-        store.togglePendingDeletion(swappedKeep) // unmark ✕ -> keep
-        store.togglePendingDeletion(firstGroup.suggestedKeepID) // mark ✕ -> delete
-        let swappedExpectedDeletes = firstGroup.memberIDs.filter { $0 != swappedKeep }
-        XCTAssertEqual(Set(store.similarCleanupTargetIDs(in: similarGroups)), Set(swappedExpectedDeletes))
-
-        let cleaned = await store.quickCleanSimilar(groups: similarGroups)
-        XCTAssertTrue(cleaned)
-        XCTAssertNotNil(store.photo(swappedKeep), "Unmarked photo must remain")
-        XCTAssertEqual(store.decision(swappedKeep), .keep, "Resolved single survivor should be recorded as kept")
-        for deletedID in swappedExpectedDeletes {
-            XCTAssertNil(store.photo(deletedID), "Every photo marked ✕ must be deleted")
-        }
-        for untouchedID in secondGroup.memberIDs {
-            XCTAssertNotNil(store.photo(untouchedID), "Untouched group photos must remain intact")
-        }
+    func testSimilarGroupDraftPersistsAndSavingExplicitMarkIsAtomic() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("state.json")
+        let store = AppStore(snapshotURL: url, startServices: false)
+        store.switchToDemo(reset: true)
+        XCTAssertTrue(store.startSession(mode: .batch, scope: PhotoScope(category: .similar)))
+        let group = try XCTUnwrap(store.sessionGroups.first { $0.memberIDs.count == 3 })
+        let ids = group.memberIDs
+        let keep = Set(ids.prefix(2)), pending = Set(ids.suffix(1))
+        XCTAssertTrue(store.updateSimilarDraft(SimilarGroupDraft(choices: [ids[0]: true], skipped: true), groupID: group.id))
+        XCTAssertTrue(store.pendingReviews.isEmpty)
+        let restored = AppStore(snapshotURL: url, startServices: false)
+        XCTAssertEqual(restored.session?.similarDrafts?[group.id]?.choices, [ids[0]: true])
+        let stale = try XCTUnwrap(store.similarSelection(for: group, readable: Set(ids))).plan(.saveChoices)
+        var draft = SimilarGroupDraft()
+        draft.setDecision(.delete, for: ids[2])
+        XCTAssertTrue(store.updateSimilarDraft(draft, groupID: group.id))
+        XCTAssertFalse(store.saveSimilarSelection(stale))
+        let plan = try XCTUnwrap(store.similarSelection(for: group, readable: Set(ids))).plan(.saveChoices)
+        XCTAssertTrue(store.saveSimilarSelection(plan))
+        XCTAssertEqual(store.session?.undoHistory.count, 1)
+        XCTAssertEqual(Set(store.pendingReviews.map { $0.photo.id }), pending)
+        for id in keep { XCTAssertEqual(store.history.record(id, source: .demo)?.status, .keep) }
+        store.undo()
+        XCTAssertTrue(store.pendingReviews.isEmpty)
+        XCTAssertTrue(store.session?.decisions.isEmpty == true)
+        XCTAssertTrue(store.updateSimilarDraft(draft, groupID: group.id))
+        let offline = try XCTUnwrap(store.similarSelection(for: group, readable: keep)).plan(.saveChoices)
+        XCTAssertTrue(store.saveSimilarSelection(offline))
+        XCTAssertTrue(store.session?.pendingIDs.isEmpty == true)
+        XCTAssertEqual(Set(store.session?.laterIDs ?? []), pending)
+        XCTAssertTrue(store.startSession(mode: .batch, scope: PhotoScope(category: .similar)))
+        XCTAssertFalse(store.saveSimilarSelection(plan))
+        XCTAssertTrue(store.updateSimilarDraft(draft, groupID: group.id))
+        let locked = try XCTUnwrap(store.similarSelection(for: group, readable: Set(ids)))
+        XCTAssertTrue(locked.isLocked(ids[0]))
+        XCTAssertFalse(locked.canMarkForDeletion(ids[0]))
+        XCTAssertEqual(locked.plan(.saveChoices).pendingCount, 1)
+        XCTAssertEqual(locked.plan(.saveChoices).keepCount, 2)
+        XCTAssertTrue(store.session?.pendingIDs.isEmpty == true)
     }
 
 }

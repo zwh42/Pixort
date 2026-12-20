@@ -1,7 +1,7 @@
 """Build deterministic localized bundles from one source and a reviewed phrase catalog.
 No runtime DOM translation; both languages share exactly the same behavior and persisted IDs.
 """
-import json,re,hashlib
+import base64, json, re, hashlib
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 source=(root/'prototype/src/app.js').read_text()
@@ -17,3 +17,42 @@ fingerprint=hashlib.sha256((source+json.dumps(catalog,sort_keys=True)+(root/'pro
 index=root/'prototype/index.html'
 index.write_text(re.sub(r'\?v=[a-zA-Z0-9.]+','?v='+fingerprint,index.read_text()))
 print(f'Built zh/en bundles; {len(catalog)} translated phrases.')
+
+# Build a portable copy alongside the server assets. Use the same language
+# bootstrap and embed each JPEG only once, shared by both localized scripts.
+prototype = index.parent
+artwork = {
+    image.stem: 'data:image/jpeg;base64,' + base64.b64encode(image.read_bytes()).decode('ascii')
+    for image in sorted((prototype / 'artwork').glob('*.jpg'))
+}
+if not artwork:
+    raise ValueError('Missing prototype artwork')
+
+def inline_script(code):
+    return '<script>\n' + code.replace('</script', r'<\/script') + '\n</script>'
+
+loader = f"""
+window.PIXORT_ARTWORK = {json.dumps(artwork)};
+if (window.KACHA_LOCALE === 'zh') {{
+  (() => {{
+{source}
+  }})();
+}} else {{
+  (() => {{
+{english}
+  }})();
+}}
+"""
+html = index.read_text()
+for pattern, replacement in [
+    (r'<script src="appearance\.js\?v=[^"]+"></script>', inline_script((prototype / 'appearance.js').read_text())),
+    (r'<link rel="stylesheet" href="styles\.css\?v=[^"]+">', '<style>\n' + (prototype / 'styles.css').read_text() + '\n</style>'),
+    (r'<script id="locale-loader">.*?</script>', inline_script(loader)),
+]:
+    html, replaced = re.subn(pattern, lambda _: replacement, html, flags=re.DOTALL)
+    if replaced != 1:
+        raise ValueError(f'Expected one matching element in prototype/index.html for {pattern}')
+preview = root / 'build/Preview/Pixort.html'
+preview.parent.mkdir(parents=True, exist_ok=True)
+preview.write_text(html)
+print(f'Built standalone preview at {preview}.')

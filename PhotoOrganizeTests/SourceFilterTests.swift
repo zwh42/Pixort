@@ -10,6 +10,30 @@ import UIKit
 
 final class SourceFilterTests: XCTestCase {
     #if canImport(UIKit)
+    @MainActor func testSwipePreheatingOnlyRequestsNewCardsAndStopsOldRenditions() {
+        let size = PhotoImage.swipePreviewSize
+        var window = PhotoPreheatWindow<Int>()
+        let first = window.replace(with: ["a": 1, "b": 2, "c": 3], targetSize: size)
+        XCTAssertTrue(first.stopping.isEmpty)
+        XCTAssertEqual(Set(first.starting), [1, 2, 3])
+
+        let advanced = window.replace(with: ["b": 2, "c": 3, "d": 4], targetSize: size)
+        XCTAssertEqual(advanced.stopping, [1])
+        XCTAssertEqual(advanced.starting, [4])
+        let unchanged = window.replace(with: ["d": 4, "b": 2, "c": 3], targetSize: size)
+        XCTAssertTrue(unchanged.stopping.isEmpty && unchanged.starting.isEmpty)
+
+        let small = CGSize(width: 420, height: 420)
+        let resized = window.replace(with: ["b": 2], targetSize: small)
+        XCTAssertEqual(resized.previousSize, size)
+        XCTAssertEqual(Set(resized.stopping), [2, 3, 4])
+        XCTAssertEqual(resized.starting, [2])
+        let finished = window.replace(with: [:], targetSize: small)
+        XCTAssertEqual(finished.previousSize, small)
+        XCTAssertEqual(finished.stopping, [2])
+        XCTAssertTrue(finished.starting.isEmpty)
+    }
+
     /// Opt-in device integration. Only creates/reuses its own two obvious test images;
     /// it never updates or deletes an existing user asset.
     @MainActor func testOptInDevicePhotoKitFixtures() async throws {
@@ -62,6 +86,11 @@ final class SourceFilterTests: XCTestCase {
         let library = await service.loadPhotos()
         let samples = library.filter { manifest.ids.contains($0.id) }
         XCTAssertEqual(samples.count, 2)
+        let originals = PHAsset.fetchAssets(withLocalIdentifiers: manifest.ids, options: nil)
+        originals.enumerateObjects { asset, _, _ in
+            let sample = samples.first { $0.id == asset.localIdentifier }
+            XCTAssertEqual(sample?.createdAt, asset.creationDate)
+        }
         if service.authorization == .authorized {
             XCTAssertTrue(samples.allSatisfy { $0.albums?.contains(where: { $0.id == manifest.albumID }) == true },
                           "The app must fetch the real album membership, not infer it from the title")
@@ -100,6 +129,36 @@ final class SourceFilterTests: XCTestCase {
     private func photo(_ id: String, model: String? = "iPhone 17 Pro", favorite: Bool = false, albums: [String] = ["a"], tags: Set<SourceTag> = []) -> PhotoItem {
         PhotoItem(id: id, isFavorite: favorite, camera: model.map { CameraMetadata(status: .identified, make: "Apple", model: $0) }, albums: albums.map { PhotoAlbum(id: $0, name: $0) }, sourceTags: tags)
     }
+    func testUnfiledExcludesUnknownAlbumsAndCountsOnlyIntactGroups() throws {
+        let a = photo("a", favorite: true, albums: [])
+        let b = photo("b", albums: [])
+        let c = photo("c", albums: ["trip"])
+        var unknown = photo("unknown")
+        unknown.albums = nil
+        let photos = [a, b, c, unknown]
+        let groups = [["a", "b"], ["b", "c"], ["a", "unknown"]].enumerated().map { index, ids in
+            PhotoGroup(id: String(index), kind: .similar, memberIDs: ids, suggestedKeepID: ids[0], reason: "")
+        }
+        let input = SourceFiltersPreviewInput(photos: photos, groups: groups, source: .demo,
+            protection: PhotoProtection(), origins: PhotoOriginIndex(), places: PhotoPlaceIndex(), contentIndex: PhotoContentIndex())
+        var draft = PhotoScope(unfiledOnly: true)
+        XCTAssertEqual(draft.filtered(photos, groups: groups).map(\.id), ["a", "b"])
+        XCTAssertEqual(input.summarize(draft: draft)?.unfiledCount, 2)
+        draft.category = .similar
+        let summary = try XCTUnwrap(input.summarize(draft: draft))
+        XCTAssertEqual(summary.matchingCount, 2)
+        XCTAssertEqual(summary.unfiledCount, 2)
+        XCTAssertEqual(summary.albumCounts["trip", default: 0], 0)
+        XCTAssertEqual(RoundPlanner.plan(photos: photos, groups: groups, scope: draft, preset: .custom,
+                                         handled: [], seed: 0).photoIDs, ["a", "b"])
+        draft.favoriteFilter = .only
+        XCTAssertEqual(input.summarize(draft: draft)?.unfiledCount, 0)
+        XCTAssertTrue(draft.filtered(photos, groups: groups).isEmpty)
+        XCTAssertEqual(try JSONDecoder().decode(PhotoScope.self, from: JSONEncoder().encode(draft)), draft)
+        let oldScope = try JSONDecoder().decode(PhotoScope.self, from: Data(#"{"category":"all"}"#.utf8))
+        XCTAssertEqual(oldScope.filtered(photos, groups: []).count, 4)
+    }
+
     func testFiltersIntersectAndWithinAFacetUseUnion() {
         let a = photo("1", favorite: true, tags: [.wechat])
         let b = photo("2", model: "iPhone 13", favorite: true, tags: [.feishu])

@@ -11,6 +11,8 @@ struct PhotoAnalysisRecord: Codable, Sendable {
     var originalChecked = false
     var originalNeedsNetwork = false
     var feature: Data?
+    var fingerprint: BurstFingerprint?
+    var fingerprintChecked: Bool?
     var featureChecked = false
     var featureNeedsNetwork = false
     /// When true, the asset had unique pixel dimensions in its library so full-file
@@ -34,7 +36,7 @@ struct PhotoAnalysisRecord: Codable, Sendable {
         var input = item
         // Favorites affect the keeper suggestion, not the bytes or Vision feature.
         input.isFavorite = false
-        return "asset-cache-v1-" + PhotoAnalysisSnapshot.signature(for: [input])
+        return "asset-cache-v1-" + PhotoAnalysisSnapshot.signature(for: [input], assetOnly: true)
     }
 }
 

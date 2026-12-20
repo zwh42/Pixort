@@ -23,11 +23,16 @@ enum AppAppearance: String, CaseIterable {
 @MainActor
 struct PhotoOrganizeApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("kacha.appearance") private var appearanceRaw = AppAppearance.system.rawValue
 
     init() { BackgroundAnalysisScheduler.shared.register() }
 
     @State private var store: AppStore?
     @State private var support = SupportInformation()
+
+    private var appearance: AppAppearance {
+        AppAppearance(rawValue: appearanceRaw) ?? .system
+    }
 
     static func makeStore() async -> AppStore {
         #if DEBUG
@@ -60,41 +65,35 @@ struct PhotoOrganizeApp: App {
                         .environment(store)
                         .environment(support)
                         .environment(\.locale, AppLanguage.shared.locale)
-                        .preferredColorScheme(.light)
+                        .preferredColorScheme(appearance.colorScheme)
                         .tint(KachaPalette.accent)
-                        .overlay(alignment: .top) {
-                            if let notice = store.notice {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(KachaPalette.onAccent)
-                                        .accessibilityHidden(true)
-                                    Text(L(notice))
-                                        .font(.footnote.weight(.medium))
-                                        .foregroundStyle(KachaPalette.onAccent)
-                                }
-                                .padding(.horizontal, 16).padding(.vertical, 10)
-                                .background(KachaPalette.accent, in: Capsule(style: .continuous))
-                                .shadow(color: KachaPalette.shadow, radius: 14, x: 0, y: 6)
-                                .padding(.top, 8).padding(.horizontal)
+                        .overlay(alignment: .bottom) {
+                            LibraryNotice(notice: store.notice)
+                                .padding(.bottom, 108)
                                 .allowsHitTesting(false)
-                                .transition(.move(edge: .top).combined(with: .opacity))
-                                .accessibilityIdentifier("protection.notice")
-                            }
                         }
-                        .animation(.spring(duration: 0.35, bounce: 0.2), value: store.notice)
                         .task(id: store.notice) {
                             guard store.notice != nil else { return }
                             do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
                             store.notice = nil
                         }
                         .task { await support.refresh() }
-                        .modifier(PhotoAnalysisAlertPresenter(store: store, isEnabled: !store.showingSettings))
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(KachaAmbientBackdrop())
+                        .preferredColorScheme(appearance.colorScheme)
                 }
             }
             .task { if store == nil { store = await PhotoAppRuntime.shared.store() } }
+            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+                store?.energyDidChange()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                store?.energyDidChange()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                store?.refreshLibraryDay()
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background {
                     store?.applicationDidEnterBackground()
@@ -108,5 +107,28 @@ struct PhotoOrganizeApp: App {
                 else if enabled == false { BackgroundAnalysisScheduler.shared.cancel() }
             }
         }
+    }
+}
+
+/// Keep feedback clear of the photo date and scope animation to the notice.
+private struct LibraryNotice: View {
+    let notice: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if let notice {
+                Text(L(notice))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(KachaPalette.onAccent)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .kachaControl(in: RoundedRectangle(cornerRadius: 20), tint: KachaPalette.actionFill, interactive: false)
+                    .padding(.horizontal)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("protection.notice")
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: notice)
     }
 }

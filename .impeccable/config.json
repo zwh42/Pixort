@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "prototype/styles.css"
+        ],
+        "createdAt": "2026-12-12T08:36:54.672Z",
+        "reason": "Codex review: the sole match is the pre-existing 2px red rule on .status-error, a role=alert message used only for deletion-review errors in prototype/src/app.js. It marks error status and is absent from photo selection cards."
+      }
+    ]
+  }
+}

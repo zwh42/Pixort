@@ -30,21 +30,40 @@ enum PhotoStorageEstimator {
         photos.reduce(into: Int64(0)) { $0 += estimatedBytes(for: $1) }
     }
 
-    static func formatted(_ bytes: Int64) -> String {
-        guard bytes > 0 else { return "0 MB" }
+    private static let mbFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
-        formatter.allowedUnits = bytes >= 1_000_000_000 ? [.useGB] : [.useMB]
+        formatter.allowedUnits = [.useMB]
         formatter.countStyle = .file
         formatter.includesUnit = true
         formatter.isAdaptive = true
-        return formatter.string(fromByteCount: bytes)
+        return formatter
+    }()
+
+    private static let gbFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useGB]
+        formatter.countStyle = .file
+        formatter.includesUnit = true
+        formatter.isAdaptive = true
+        return formatter
+    }()
+
+    private static let formatterLock = NSLock()
+
+    static func formatted(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "0 MB" }
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return (bytes >= 1_000_000_000 ? gbFormatter : mbFormatter).string(fromByteCount: bytes)
     }
 }
 
 struct MemoryThrowback: Equatable, Sendable {
-    var title: String
-    var subtitle: String
+    var isExactDay: Bool
     var yearsAgo: Int
+    var title: String {
+        isExactDay ? L("%@ 年前的今天", String(yearsAgo)) : L("%@ 年前的这几天", String(yearsAgo))
+    }
     var photos: [PhotoItem]
     var scope: PhotoScope
 }
@@ -110,12 +129,7 @@ enum PhotoJoyInsights {
         var scope = PhotoScope()
         scope.startDate = calendar.startOfDay(for: start)
         scope.endDate = calendar.startOfDay(for: end)
-        let title = isExactDay
-            ? L("%@ 年前的今天", String(yearsAgo))
-            : L("%@ 年前的这几天", String(yearsAgo))
-        let subtitle = L("%@ 张未整理的旧时光", String(sorted.count))
-        return MemoryThrowback(title: title, subtitle: subtitle, yearsAgo: yearsAgo,
-                               photos: Array(sorted.prefix(4)), scope: scope)
+        return MemoryThrowback(isExactDay: isExactDay, yearsAgo: yearsAgo, photos: sorted, scope: scope)
     }
 
     static func overview(months: [MonthProgress], history: OrganizeHistory, source: LibrarySource) -> OrganizeOverviewStats {

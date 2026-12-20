@@ -9,10 +9,11 @@
   function svgURI(body){return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(body)}
   const placeholder=svgURI('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><rect width="600" height="800" fill="#f2f2f3"/><text x="300" y="390" text-anchor="middle" font-family="sans-serif" font-size="24" fill="#777">Demo preview unavailable</text><text x="300" y="430" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#888">You can still select and review</text></svg>');
   const screenshot=svgURI('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1000"><rect width="600" height="1000" fill="#fff"/><text x="48" y="68" font-family="sans-serif" font-size="22">9:41</text><text x="48" y="176" font-family="sans-serif" font-size="46" font-weight="600">Weekend plans</text><text x="48" y="230" font-family="sans-serif" font-size="22" fill="#777">Notes · Demo screenshot</text><path d="M48 270H552 M48 372H552 M48 474H552 M48 576H552" stroke="#ddd"/><g font-family="sans-serif" font-size="27" fill="#333"><text x="48" y="332">Walk by the lake</text><text x="48" y="434">Sort travel photos</text><text x="48" y="536">Finish that book</text></g><text x="48" y="922" font-family="sans-serif" font-size="20" fill="#999">Prototype example only</text></svg>');
-  const photo=(id,image,date,place,lat,lon,extra={})=>({id,image:'../PhotoOrganize/Resources/Demo/sample0'+image+'.jpg',date,place,lat,lon,name:'Photo '+id.slice(1).padStart(2,'0'),kind:'photo',live:false,cloud:false,favorite:false,group:null,...extra});
+  const artwork=['lake','city','mountain','coffee'].map(name=>window.PIXORT_ARTWORK?.[name]||'artwork/'+name+'.jpg');
+  const photo=(id,image,date,place,lat,lon,extra={})=>({id,image:artwork[image-1],date,place,lat,lon,name:'Photo '+id.slice(1).padStart(2,'0'),kind:'photo',live:false,cloud:false,favorite:false,group:null,...extra});
   const PHOTOS=[
-    photo('p1',1,'2026-08-03T09:16:00','Hangzhou · West Lake',30.25,120.15,{name:'Cat in the grass',favorite:true,group:'duplicate1'}),
-    photo('p2',1,'2026-08-03T09:16:02','Hangzhou · West Lake',30.25,120.15,{name:'Cat in the grass · Copy',group:'duplicate1',cloud:true}),
+    photo('p1',1,'2026-08-03T09:16:00','Hangzhou · West Lake',30.25,120.15,{name:'Sunrise on the lake',favorite:true,group:'duplicate1'}),
+    photo('p2',1,'2026-08-03T09:16:02','Hangzhou · West Lake',30.25,120.15,{name:'Sunrise on the lake · Copy',group:'duplicate1',cloud:true}),
     photo('p3',2,'2026-08-03T11:28:00','Hangzhou · West Lake',30.252,120.154,{name:'Street scene · Live',live:true,group:'similar1',favorite:true}),
     photo('p4',2,'2026-08-03T11:28:03','Hangzhou · West Lake',30.252,120.154,{name:'Street scene · Still',group:'similar1',cloud:true}),
     photo('p5',3,'2026-08-04T16:42:00','Hangzhou · West Lake',30.24,120.14,{name:'Mountains & lake',live:true,group:'similar2',cloud:true}),
@@ -31,42 +32,88 @@
   function placeMatches(query,values){if(!query.trim())return true;const terms=query.trim().split(/\s+/).map(placeNormalize).filter(Boolean),candidates=values.map(placeNormalize);return terms.length>0&&terms.every(t=>candidates.some(c=>c.includes(t)||(t.length>=4&&t.length<=80&&c.length<=80&&Math.abs(t.length-c.length)<=(t.length>=8?2:1)&&placeDistance(t,c)<=(t.length>=8?2:1))));}
   function placeFilter(p,scope){if(!p.placeIDs.length)return !!(scope.unknownPlace||scope.includeUnknown);if(scope.unknownPlace)return false;if(scope.placeID)return p.placeIDs.includes(scope.placeID);return placeMatches(scope.placeQuery||'',p.placeIDs.flatMap(id=>DEMO_PLACES.find(x=>x.id===id).aliases));}
   function placeSummary(scope){return scope.unknownPlace?'Place unidentified':(DEMO_PLACES.find(x=>x.id===scope.placeID)?.title||scope.placeQuery||'Anywhere');}
-  function placeSuggestions(scope){return DEMO_PLACES.filter(p=>placeMatches(scope.placeQuery||'',p.aliases)).map(p=>({...p,count:filtered({...scope,location:false,placeQuery:'',placeID:p.id,unknownPlace:false,includeUnknown:false}).length})).filter(p=>p.count>0).sort((a,b)=>b.count-a.count||a.id.localeCompare(b.id));}
-  function locationFields(){const all={...draft,location:false,placeQuery:'',placeID:null,unknownPlace:false,includeUnknown:false},total=filtered(all).length,unknown=filtered({...all,unknownPlace:true}).length,suggestions=placeSuggestions(draft);return `<div class="scope-fields"><div class="field"><label for="scope-place-query">Search places</label><input id="scope-place-query" type="search" maxlength="120" value="${esc(draft.placeQuery||'')}" placeholder="Province, city, district or pinyin"></div><p class="footnote">Search in Chinese, English or pinyin, including partial names and minor typos.</p><div class="preset-row"><button data-action="location-clear">Anywhere · ${total}</button><button data-action="place-unknown" aria-pressed="${!!draft.unknownPlace}">Place unidentified · ${unknown}</button></div><p class="section-label">Frequent places</p>${suggestions.map(p=>`<button class="row compact" data-action="place-preset" data-place="${p.id}" aria-pressed="${draft.placeID===p.id}"><span class="row-copy"><span class="row-title">${esc(p.title)}</span><span class="row-detail">${esc(p.parent)}</span></span><span>About ${p.count} photos</span></button>`).join('')||'<p class="footnote">No identified places match</p>'}<div class="field"><label for="scope-unknown">Include photos with unidentified places</label><input id="scope-unknown" type="checkbox" ${draft.includeUnknown?'checked':''}></div><p class="footnote">Counts include identified, unprotected photos in this scope. Places are demo data; the web preview does not contact a location service.</p></div>`;}
-  const GROUPS={duplicate1:{name:'Cat in the grass',type:'duplicate',recommended:'p1',reason:'Marked as a favorite'},duplicate2:{name:'Weekend plans',type:'duplicate',recommended:'p9',reason:'Keep the earlier photo'},similar1:{name:'Street scene',type:'similar',recommended:'p3',reason:'A favorite Live Photo'},similar2:{name:'Mountains & lake',type:'similar',recommended:'p5',reason:'Includes Live Photo motion'}};
-  const CATEGORIES=[['duplicate','Duplicates'],['similar','Similar photos'],['all','All photos'],['screenshot','Screenshots'],['live','Live Photos'],['video','Videos'],['screenrecord','Screen recording'],['burst','Bursts']];
+  function placeSuggestions(scope){return DEMO_PLACES.filter(p=>placeMatches(scope.placeQuery||'',p.aliases)).map(p=>({...p,count:swipeCandidates({...scope,location:false,placeQuery:'',placeID:p.id,unknownPlace:false,includeUnknown:false}).length})).filter(p=>p.count>0).sort((a,b)=>b.count-a.count||a.id.localeCompare(b.id));}
+  function locationFields(){const all={...draft,location:false,placeQuery:'',placeID:null,unknownPlace:false,includeUnknown:false},total=swipeCandidates(all).length,unknown=swipeCandidates({...all,unknownPlace:true}).length,suggestions=placeSuggestions(draft);return `<div class="scope-fields"><div class="field"><label for="scope-place-query">Search places</label><input id="scope-place-query" type="search" maxlength="120" value="${esc(draft.placeQuery||'')}" placeholder="Province, city, district or pinyin"></div><p class="footnote">Search in Chinese, English or pinyin, including partial names and minor typos.</p><div class="preset-row"><button data-action="location-clear">Anywhere · ${total}</button><button data-action="place-unknown" aria-pressed="${!!draft.unknownPlace}">Place unidentified · ${unknown}</button></div><p class="section-label">Frequent places</p>${suggestions.map(p=>`<button class="row compact" data-action="place-preset" data-place="${p.id}" aria-pressed="${draft.placeID===p.id}"><span class="row-copy"><span class="row-title">${esc(p.title)}</span><span class="row-detail">${esc(p.parent)}</span></span><span>About ${p.count} photos</span></button>`).join('')||'<p class="footnote">No identified places match</p>'}<div class="field"><label for="scope-unknown">Include photos with unidentified places</label><input id="scope-unknown" type="checkbox" ${draft.includeUnknown?'checked':''}></div><p class="footnote">Counts include identified, unprotected photos in this scope. Places are demo data; the web preview does not contact a location service.</p></div>`;}
+  const GROUPS={duplicate1:'duplicate',duplicate2:'duplicate',similar1:'similar',similar2:'similar'};
+  const CONTENT={
+    people:['p3','p4','p5'],nature:['p1','p2','p5','p6'],food:['p7','p12'],text:['p9','p10']
+  };
+  const CATEGORIES={
+    all:'All photos',people:'People',nature:'Nature',food:'Food',text:'Text & documents',
+    duplicate:'Duplicates',similar:'Similar photos',screenshot:'Screenshots',live:'Live Photos',video:'Videos',screenrecord:'Screen recording',burst:'Bursts'
+  };
   const byID=id=>PHOTOS.find(p=>p.id===id);
   const defaultScope=()=>({category:'all',start:'',end:'',placeQuery:'',placeID:null,unknownPlace:false,location:false,lat:30.25,lon:120.15,radius:10,includeUnknown:false,cameras:[],albums:[],tags:[],favorite:'any'});
-  let state={version:1,session:null,deleted:[],lastResult:null},page='home',draft=defaultScope(),draftMode='swipe',showTime=false,showLocation=false,saveError=false,toastTimer,modalState=null;
-  try{const saved=JSON.parse(localStorage.getItem(KEY));if(saved&&saved.version===1&&Array.isArray(saved.deleted)){state=saved;if(state.session){const s=state.session;s.ids=s.ids.filter(id=>byID(id)&&!state.deleted.includes(id));s.decisions=s.decisions||{};s.history=s.history||[];if(s.cursor>=s.ids.length)s.cursor=s.ids.length?0:-1;}}}catch(e){saveError=true}
+  let state={version:1,session:null,deleted:[],lastResult:null},page='home',draft=defaultScope(),revisitID=null,showTime=false,showLocation=false,saveError=false,toastTimer,modalState=null;
+  try{
+    const saved=JSON.parse(localStorage.getItem(KEY));
+    if(saved&&saved.version===1&&Array.isArray(saved.deleted)){
+      state=saved;
+      const s=state.session;
+      if(s){
+        s.scope={...defaultScope(),...s.scope};
+        draft={...s.scope};
+        s.ids=s.ids.filter(id=>byID(id)&&!state.deleted.includes(id));
+        s.decisions=s.decisions||{};
+        s.history=s.history||[];
+        s.cursor=s.ids.findIndex(id=>!s.decisions[id]);
+      }
+    }
+  }catch(e){saveError=true}
   state.protected=state.protected||{};
   const isProtected=id=>Object.prototype.hasOwnProperty.call(state.protected,id);
   const libraryPhotos=()=>PHOTOS.filter(p=>!state.deleted.includes(p.id));
   const available=()=>libraryPhotos().filter(p=>!isProtected(p.id));
   const session=()=>state.session;
-  const categoryName=c=>CATEGORIES.find(x=>x[0]===c)?.[1]||'All photos';
-  const modeName=m=>m==='swipe'?'Swipe to sort':'Select in bulk';
+  const categoryName=c=>Object.hasOwn(CATEGORIES,c)?CATEGORIES[c]:CATEGORIES.all;
   const decisionLabel=d=>({keep:'Kept',delete:'Remove',later:'Review later'}[d]||'Undecided');
   const decision=id=>session()?.decisions[id]||null;
   const taskPhotos=()=>session()?session().ids.filter(id=>!isProtected(id)).map(byID).filter(Boolean):[];
-  const pending=()=>taskPhotos().filter(p=>decision(p.id)==='delete');
-  const later=()=>taskPhotos().filter(p=>decision(p.id)==='later');
-  const countDecided=()=>taskPhotos().filter(p=>['keep','delete'].includes(decision(p.id))).length;
+  const reviewItems=()=>taskPhotos().filter(p=>decision(p.id)==='delete'&&!session().inherited?.includes(p.id));
+  const remainingIDs=()=>session()?.ids.filter(id=>!decision(id))??landingIDs();
   function save(){syncReviewQueue();try{localStorage.setItem(KEY,JSON.stringify(state));saveError=false;return true}catch(e){saveError=true;return false}}
   function toast(text){const el=document.getElementById('toast');el.textContent=text;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2500)}
-  function goto(next){if(next==='queue'){reviewSelection.clear();queueItems().forEach(p=>promptedIDs.add(p.id));}page=next;render();window.scrollTo({top:0,behavior:'instant'})}
-  function navigation(title,back='home',right=''){return `<nav class="nav" aria-label="Page navigation"><div class="nav-side"><button id="nav-back" data-action="nav" data-page="${back}" aria-label="${back==='home'?'Home':'Back to sorting'}">‹ ${back==='home'?'Home':'Back'}</button></div><div class="nav-title">${title}</div><div class="nav-side end">${right}<button class="settings-button" data-action="settings" aria-label="Settings">⋯</button></div></nav>`}
+  function goto(next){
+    if(next==='queue'){
+      revisitID=null;
+      reviewSelection.clear();
+      queueItems().forEach(p=>promptedIDs.add(p.id));
+    }
+    page=next;render();window.scrollTo({top:0,behavior:'instant'});
+  }
+  function navigation(title,back='home',right=''){return `<nav class="nav" aria-label="Page navigation"><div class="nav-side"><button id="nav-back" data-action="nav" data-page="${back}" aria-label="${back==='home'?'Home':back==='scope'?'Advanced':'Back to sorting'}">‹ ${back==='home'?'Home':'Back'}</button></div><div class="nav-title">${title}</div><div class="nav-side end">${right}<button class="settings-button" data-action="settings" aria-label="Settings">⋯</button></div></nav>`}
   function image(p,extra=''){return `<img src="${esc(p.image)}" alt="${esc(p.name)}" draggable="false" ${extra}>`}
   function typeLabel(p){return p.live?'LIVE example':p.kind==='screenshot'?'Screenshots':p.kind==='screenrecord'?'Recording example':p.kind==='video'?'Video example':p.burst?'Burst example':'Photo'}
-  function dateLabel(p){return new Intl.DateTimeFormat(locale,{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(p.date))}
-  function snapshot(){const s=session();s.history.push({decisions:{...s.decisions},cursor:s.cursor,error:s.error||null});if(s.history.length>60)s.history.shift()}
-  function nextCursor(after){const s=session();for(let i=after+1;i<s.ids.length;i++)if(!s.decisions[s.ids[i]])return i;for(let i=0;i<=after&&i<s.ids.length;i++)if(!s.decisions[s.ids[i]])return i;return -1}
-  function choose(id,value,advance=false,confirmed=false){const s=session();if(!s||!s.ids.includes(id)||isProtected(id))return;if(value==='delete'&&!confirmed&&wouldEmptyGroup([id])){confirmDialog('Mark the whole group?','No photo in this group will be kept. You must still confirm on the review page.','Mark the whole group',()=>choose(id,value,advance,true));return;}snapshot();if(value)s.decisions[id]=value;else delete s.decisions[id];s.error=null;if(advance)s.cursor=nextCursor(s.ids.indexOf(id));save();render();}
-  function wouldEmptyGroup(ids){return Object.keys(GROUPS).some(g=>{const members=groupMembers(g);return members.length>1&&members.some(p=>ids.includes(p.id))&&members.every(p=>ids.includes(p.id)||decision(p.id)==='delete');});}
-  function chooseMany(ids,value){const s=session();if(!s)return;snapshot();for(const id of ids)if(s.ids.includes(id)&&!isProtected(id)){if(value)s.decisions[id]=value;else delete s.decisions[id]}s.error=null;save();render()}
-  function undo(){const s=session(),previous=s.history.pop();if(!previous)return;s.decisions=previous.decisions;s.cursor=previous.cursor;s.error=previous.error;enforceProtection();save();render();toast('Last action undone')}
+  const dateFormat=new Intl.DateTimeFormat(locale,{year:'numeric',month:'short',day:'numeric'});
+  const weekdayFormat=new Intl.DateTimeFormat(locale,{weekday:'short'});
+  const timeFormat=new Intl.DateTimeFormat(locale,{hour:'2-digit',minute:'2-digit'});
+  function dateLabel(p){const date=new Date(p.date);return dateFormat.format(date)+' '+timeFormat.format(date)}
+  function snapshot(){const s=session();s.history.push({decisions:{...s.decisions},inherited:s.inherited,cursor:s.cursor,error:s.error||null});if(s.history.length>60)s.history.shift()}
+  function choose(id,value){
+    if(!['keep','delete','later'].includes(value)||isProtected(id))return;
+    if(page==='revisit'){
+      if(id!==revisitID||state.queue[id]?.intent!=='later')return;
+      if(value==='later'||queueDecision(id,value))goto('queue');
+      return;
+    }
+    if(page!=='home'||!id||id!==remainingIDs()[0])return;
+    if(!session())state.session=makeSession(landingIDs(),defaultScope(),true);
+    const s=session();
+    snapshot();
+    s.decisions[id]=value;
+    s.error=null;
+    s.cursor=s.ids.findIndex(id=>!s.decisions[id]);
+    save();render();
+  }
+  function undo(){
+    const s=session(),previous=s?.history.pop();
+    if(!previous)return;
+    s.decisions=previous.decisions;s.inherited=previous.inherited;
+    s.cursor=previous.cursor;s.error=previous.error;
+    save();render();toast('Last action undone');
+  }
   function distance(a,b,c,d){const rad=v=>v*Math.PI/180;const x=Math.sin(rad(c-a)/2)**2+Math.cos(rad(a))*Math.cos(rad(c))*Math.sin(rad(d-b)/2)**2;return 6371*2*Math.atan2(Math.sqrt(x),Math.sqrt(Math.max(0,1-x)))}
-  function matchesCategory(p,c){if(c==='all')return true;if(c==='duplicate'||c==='similar')return p.group&&GROUPS[p.group].type===c;if(c==='live')return p.live;if(c==='burst')return p.burst;if(c==='video')return p.kind==='video'||p.kind==='screenrecord';return p.kind===c}
+  function matchesCategory(p,c){if(c==='all')return true;if(Object.hasOwn(CONTENT,c))return CONTENT[c].includes(p.id);if(c==='duplicate'||c==='similar')return p.group&&GROUPS[p.group]===c;if(c==='live')return p.live;if(c==='burst')return p.burst;if(c==='video')return p.kind==='video'||p.kind==='screenrecord';return p.kind===c}
   function filtered(scope,category=scope.category){
     const inScope=available().filter(p=>{if(!originMatches(p,scope))return false;const date=p.date.slice(0,10);if(scope.start&&date<scope.start||scope.end&&date>scope.end)return false;if(scope.placeQuery||scope.placeID||scope.unknownPlace){if(!placeFilter(p,scope))return false}else if(scope.location){if(p.lat===null){if(!scope.includeUnknown)return false}else if(distance(scope.lat,scope.lon,p.lat,p.lon)>scope.radius)return false}return true});
     if(category==='duplicate'||category==='similar'){
@@ -77,9 +124,53 @@
     return inScope.filter(p=>matchesCategory(p,category));
   }
   const CAMERAS=[['iphone17','Apple iPhone 17 Pro'],['iphone13','Apple iPhone 13'],['sony','Sony ILCE-7M4'],['noMetadata','No camera metadata'],['unread','Camera metadata unread / unavailable']];
-  const ALBUMS=[['travel','Travel examples'],['saved','Saved examples']];
+  const ALBUMS=[['unfiled','Not in an album'],['travel','Travel examples'],['saved','Saved examples']];
   const SOURCE_TAGS=[['thisDevice','Taken on this device'],['otherPhone','Other phone'],['cameraImport','Imported from camera'],['wechat','Saved from WeChat'],['feishu','Saved from Feishu'],['other','Other source']];
-  PHOTOS.forEach((p,i)=>{p.camera=i<5?'iphone17':i<7?'sony':i===11?'iphone13':p.kind==='screenshot'?'noMetadata':'unread';p.albumIDs=[i<8?'travel':'saved'];});
+  PHOTOS.forEach((p,i)=>{p.camera=i<5?'iphone17':i<7?'sony':i===11?'iphone13':p.kind==='screenshot'?'noMetadata':'unread';p.albumIDs=p.kind==='screenshot'?[]:[i<8?'travel':'saved'];});
+  // Demo values only. Keys stay stable when the user switches languages.
+  const demoInfo={
+    p1:[5712,4284,'HEIC','main',24,100], p2:[5712,4284,'HEIC','main',24,100],
+    p3:[3024,4032,'HEIC','main',24,200], p4:[3024,4032,'JPEG','main',24,200],
+    p5:[4000,3000,'HEIC','wide',13,400], p6:[7008,4672,'JPEG','zoom',35,400],
+    p7:[3000,3000,'JPEG','zoom',50,800], p8:[3840,2160],
+    p9:[1170,2532,'PNG'], p10:[1170,2532,'PNG'], p11:[720,1280],
+    p12:[3000,2000,'HEIC','main',26,200]
+  };
+  for(const p of PHOTOS){
+    const [width,height,format,lens,focal,iso]=demoInfo[p.id],mp=width*height/1e6;
+    const missing=format?'none':'video';
+    p.info={
+      orientation:width===height?'square':width>height?'landscape':'portrait',
+      pixels:mp<2?'small':mp<8?'medium':mp<12?'large':mp<24?'high':'ultra',
+      format:format||missing,lens:lens||missing,focal:String(focal||missing),iso:String(iso||missing)
+    };
+  }
+  const INFO_FIELDS=[
+    ['orientation','Orientation',{landscape:'Landscape',portrait:'Portrait',square:'Square'}],
+    ['pixels','Resolution',{small:'Under 2 MP',medium:'2 to under 8 MP',large:'8 to under 12 MP',high:'12 to under 24 MP',ultra:'24 MP and above'}],
+    ['format','File format',{}],
+    ['lens','Lens',{main:'Main',wide:'Ultra wide',zoom:'FE 24–70mm F2.8 GM'}],
+    ['focal','Focal length',{}],
+    ['iso','ISO',{}]
+  ].map(([key,title,labels])=>{
+    const values=[...new Set(PHOTOS.map(p=>p.info[key]))];
+    const options=values.map(value=>{
+      const label=labels[value]||({none:'Not recorded',video:'Videos (not applicable)'})[value];
+      return [value,label||(key==='focal'?value+' mm':key==='iso'?'ISO '+value:value)];
+    });
+    return {key,title,options};
+  });
+  function detailSummary(scope){
+    return INFO_FIELDS.flatMap(({key,title,options})=>{
+      const names=options.filter(([id])=>scope[key]?.includes(id))
+        .map(([id,name])=>id==='none'||id==='video'?title+' · '+name:name);
+      return names.length?[names.join(' / ')]:[];
+    }).join(' · ');
+  }
+  function infoSummary(scope){
+    return [scope.placeQuery||scope.placeID||scope.unknownPlace?placeSummary(scope):'',
+      scope.cameras?.map(cameraTitle).join(' / '),detailSummary(scope)].filter(Boolean).join(' · ')||'Any';
+  }
   const sourceTags=id=>state.sourceTags?.[id]||[];
   const sourceTitle=value=>SOURCE_TAGS.find(([id])=>id===value)?.[1]||'';
   const cameraTitle=value=>CAMERAS.find(([id])=>id===value)?.[1]||'Camera metadata not read yet';
@@ -87,7 +178,8 @@
   let filterDraft=null,tagIDs=[],tagSelection=new Set();
   function originMatches(p,scope){
     if(scope.cameras?.length&&!scope.cameras.includes(p.camera))return false;
-    if(scope.albums?.length&&!scope.albums.some(id=>p.albumIDs.includes(id)))return false;
+    if(INFO_FIELDS.some(({key})=>scope[key]?.length&&!scope[key].includes(p.info[key])))return false;
+    if(scope.albums?.length&&!scope.albums.some(id=>id==='unfiled'?p.albumIDs?.length===0:p.albumIDs?.includes(id)))return false;
     if(scope.favorite==='only'&&!p.favorite||scope.favorite==='exclude'&&p.favorite)return false;
     if(scope.tags?.length&&!scope.tags.some(tag=>sourceTags(p.id).includes(tag)))return false;
     return true;
@@ -99,12 +191,77 @@
     if(scope.tags?.length)parts.push(scope.tags.map(sourceTitle).join(' / '));
     return parts.join(' · ')||'Any';
   }
+  let scopeBeforeInfo=null,infoField='place';
+  function placeSelected(value){
+    return value==='current'||(value==='unknown'?draft.unknownPlace:draft.placeID===value);
+  }
+  function infoPlace(scope,value){
+    return {...scope,location:false,placeID:value==='unknown'?null:value,placeQuery:'',
+      unknownPlace:value==='unknown',includeUnknown:false};
+  }
+  function infoPicker({key,title,options}){
+    const selected=options.filter(([id])=>key==='place'?placeSelected(id):draft[key]?.includes(id));
+    return `<button id="info-field-${key}" data-action="info-field" data-field="${key}" aria-controls="info-results" aria-pressed="${infoField===key}">
+      <span class="info-icon">${icon(key)}</span><span class="row-copy">${title}
+      ${selected.length?`<small>${esc(selected.map(([,name])=>name).join(' / '))}</small>`:''}</span>
+    </button>`;
+  }
+  function infoSection({key,title,options}){
+    const choices=options.map(([value,name])=>{
+      const selected=key==='place'?placeSelected(value):draft[key]?.includes(value);
+      const items=swipeCandidates(key==='place'?(selected?draft:infoPlace(draft,value)):{...draft,[key]:[value]});
+      return `<button class="row compact filter-option" id="info-${key}-${value}" data-action="info-toggle" data-field="${key}" data-value="${value}" aria-pressed="${!!selected}">
+        <span class="info-preview" aria-hidden="true">${items.length?image(items[0]):icon(key)}</span>
+        <span class="row-copy">${esc(name)}</span><span class="row-count">${items.length}</span>
+        <span class="check" aria-hidden="true">${selected?icon('check'):''}</span>
+      </button>`;
+    });
+    return `<section id="info-results" aria-labelledby="info-heading">
+      <h2 class="section-label" id="info-heading">${key==='focal'?'Focal length (35 mm equivalent)':title}</h2>
+      <div class="rows">${choices.join('')}</div></section>`;
+  }
+  function infoPage(){
+    const count=swipeCandidates(draft).length;
+    const places=DEMO_PLACES.filter(p=>['hangzhou','shanghai',draft.placeID].includes(p.id)).map(p=>[p.id,p.title]);
+    places.push(['unknown','Place unidentified']);
+    if(draft.location||draft.placeQuery&&!draft.placeID&&!draft.unknownPlace){
+      places.unshift(['current',draft.location?'Previous coordinate scope':draft.placeQuery]);
+    }
+    const fields=[{key:'place',title:'Location',options:places},{key:'cameras',title:'Camera',options:CAMERAS},...INFO_FIELDS];
+    return navigation('Choose by photo info','scope')+`
+      <div class="content info-page">
+        <p class="footnote">These details are simulated. Choose one place and as many other options as you like. Tap again to deselect.</p>
+        <div class="info-fields">${fields.map(infoPicker).join('')}</div>
+        ${infoSection(fields.find(field=>field.key===infoField)||fields[0])}
+      </div>
+      <div class="footer info-footer">
+        <div class="info-status"><strong role="status">${count?`${count} matching ${count===1?'photo':'photos'}`:'No photos in this scope'}</strong>
+          <button id="info-clear" data-action="info-clear">${icon('reset')}Clear filters</button>
+        </div>
+        <button class="primary" id="info-apply" data-action="info-apply">${icon('check')}Apply</button>
+      </div>`;
+  }
+  function openPhotoInfo(){
+    scopeBeforeInfo=draft;
+    infoField='place';
+    goto('info');
+  }
+  function togglePhotoInfo(key,value){
+    if(key==='place'){
+      draft=infoPlace(draft,placeSelected(value)?null:value);
+    }else{
+      const values=new Set(draft[key]||[]);
+      if(values.has(value))values.delete(value);else values.add(value);
+      draft={...draft,[key]:[...values]};
+    }
+    render();
+  }
   function sourceFilters(open=true){
     if(open)filterDraft=JSON.parse(JSON.stringify(draft));
-    const row=(field,id,title)=>{const selected=filterDraft[field]?.includes(id),count=filtered({...filterDraft,[field]:[id]}).length;
+    const row=(field,id,title)=>{const selected=filterDraft[field]?.includes(id),count=swipeCandidates({...filterDraft,[field]:[id]}).length;
       return `<button class="row compact filter-option" data-action="filter-option" data-field="${field}" data-value="${id}" aria-pressed="${!!selected}"><span class="check" aria-hidden="true">${selected?'✓':''}</span><span class="row-copy">${esc(title)}</span><span class="row-count">${count}</span></button>`;};
     const section=(field,title,choices)=>`<p class="section-label">${title}</p><button class="text-button" data-action="filter-any" data-field="${field}" aria-pressed="${!filterDraft[field]?.length}">Any</button>${choices.map(([id,title])=>row(field,id,title)).join('')}`;
-    openDialog(`<div class="dialog-head"><button data-action="dialog-close">Cancel</button><h2>Camera & source</h2><button id="filters-apply" data-action="filters-apply">Apply</button></div><div class="dialog-inner"><p class="footnote">Choose multiple options in a section. Different filters combine. Counts include accessible, unprotected photos only.</p><div class="field"><label for="filter-favorite">Favorites</label><select id="filter-favorite">${[['any','Any favorite status'],['only','Favorites only'],['exclude','Exclude favorites']].map(([id,title])=>`<option value="${id}" ${(filterDraft.favorite||'any')===id?'selected':''}>${title}</option>`).join('')}</select></div>${section('cameras','Camera',CAMERAS)}<p class="footnote">Camera models and albums are demo data, not the actual sources of these images.</p>${section('albums','Albums',ALBUMS)}<p class="footnote">An album name does not prove an app source. Albums with the same name remain separate.</p>${section('tags','Source labels · Added by you',SOURCE_TAGS)}<p class="footnote">WeChat, Feishu and this-device sources are your labels. They are not inferred from filenames or camera models.</p><button data-action="filters-clear">Clear camera, album and source filters</button></div><div class="dialog-filter-footer" role="status">Matching photos: ${filtered(filterDraft).length}  items</div>`,{type:'source-filters'});
+    openDialog(`<div class="dialog-head"><button data-action="dialog-close">Cancel</button><h2>Camera & source</h2><button id="filters-apply" data-action="filters-apply">Apply</button></div><div class="dialog-inner"><p class="footnote">Choose multiple options in a section. Different filters combine. Counts include accessible, unprotected photos only.</p><div class="field"><label for="filter-favorite">Favorites</label><select id="filter-favorite">${[['any','Any favorite status'],['only','Favorites only'],['exclude','Exclude favorites']].map(([id,title])=>`<option value="${id}" ${(filterDraft.favorite||'any')===id?'selected':''}>${title}</option>`).join('')}</select></div>${row('albums','unfiled',albumTitle('unfiled'))}${section('cameras','Camera',CAMERAS)}<p class="footnote">Camera models and albums are demo data, not the actual sources of these images.</p>${section('albums','Albums',ALBUMS.filter(([id])=>id!=='unfiled'))}<p class="footnote">An album name does not prove an app source. Albums with the same name remain separate.</p>${section('tags','Source labels · Added by you',SOURCE_TAGS)}<p class="footnote">WeChat, Feishu and this-device sources are your labels. They are not inferred from filenames or camera models.</p><button data-action="filters-clear">Clear camera, album and source filters</button></div><div class="dialog-filter-footer" role="status">Matching photos: ${swipeCandidates(filterDraft).length}  items</div>`,{type:'source-filters'});
   }
   function setSourceTags(ids,tag,remove=false){
     const valid=ids.filter(id=>byID(id)&&!state.deleted.includes(id));
@@ -127,21 +284,243 @@
   }
 
   function scopeProblem(){if(draft.start&&draft.end&&draft.start>draft.end)return 'End date must be on or after the start date.';if(draft.location&&(!Number.isFinite(draft.lat)||draft.lat < -90||draft.lat>90||!Number.isFinite(draft.lon)||draft.lon < -180||draft.lon>180))return 'Enter valid coordinates: latitude −90  to  90，Longitude −180  to  180。';return ''}
-  function scopeDescription(scope){let parts=[];if(scope.start||scope.end)parts.push((scope.start||'Earliest')+'  to  '+(scope.end||'Latest'));if(scope.placeQuery||scope.placeID||scope.unknownPlace)parts.push(placeSummary(scope));else if(scope.location)parts.push('Previous coordinate scope');if(originSummary(scope)!=='Any')parts.push(originSummary(scope));return parts.join(' · ')||'Any time · Anywhere'}
-  function newTask(){if(scopeProblem()||!filtered(draft).length)return;const create=()=>{const ids=filtered(draft).map(p=>p.id);state.session={id:Date.now().toString(),createdAt:new Date().toISOString(),mode:draftMode,scope:{...draft},ids,decisions:Object.fromEntries(ids.filter(id=>state.queue?.[id]).map(id=>[id,state.queue[id].intent])),cursor:0,history:[],error:null};save();goto('work')};if(session()&&session().ids.length)confirmDialog('Start a new session?','Your previous removal and later choices stay in the home review list.','Start new session',create);else create()}
-  function homePreview(){const seen=new Set();const photos=libraryPhotos().filter(p=>p.kind==='photo'&&!isProtected(p.id)&&!seen.has(p.image)&&seen.add(p.image)).slice(0,3);return photos.length?`<div class="home-preview" aria-hidden="true">${photos.map(p=>image(p)).join('')}</div>`:'';}
-  function home(){const s=session(),remaining=libraryPhotos().length;return `<div class="content home-title"><div class="brand-line"><div class="wordmark">Pixort<span>Photos</span></div><button id="settings-open" data-action="settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18M8 3v6M16 9v6M9 15v6" stroke="currentColor" stroke-width="1.5"/></svg></button></div><h1 class="brand-tagline">Keep what you love.</h1><p class="intro">Start with a few photos.</p>${!s?homePreview():''}${offlineHome()}${s&&s.ids.length?`<button class="resume resume-task" id="resume-session" data-action="resume"><div class="row-copy"><h3>Pick up where you left off</h3><p>${categoryName(s.scope.category)} · ${pending().length}  to remove</p><div class="progress-line"><span style="width:${countDecided()/s.ids.length*100}%"></span></div></div><span class="arrow">→</span></button>`:''}<p class="section-label">Choose your flow</p><div class="rows mode-rows"><button class="row" id="choose-swipe" data-action="choose-mode" data-mode="swipe"><svg class="row-icon" viewBox="0 0 28 28" fill="none" aria-hidden="true"><rect x="7" y="4" width="14" height="20" rx="3" stroke="currentColor" stroke-width="1.4"/><path d="M3 11l-2 3 2 3 M25 11l2 3-2 3" stroke="currentColor" stroke-width="1.4"/></svg><div class="row-copy"><div class="row-title">Swipe to sort</div><div class="row-detail">One at a time. Left to remove, right to keep.</div></div><span class="arrow">›</span></button><button class="row" id="choose-batch" data-action="choose-mode" data-mode="batch"><svg class="row-icon" viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="M3 3h8v8H3z M17 3h8v8h-8z M3 17h8v8H3z M17 17h8v8h-8z" stroke="currentColor" stroke-width="1.4"/></svg><div class="row-copy"><div class="row-title">Select in bulk</div><div class="row-detail">Compare together. Select at your own pace.</div></div><span class="arrow">›</span></button></div><button class="protected-entry" id="protected-photos" data-action="nav" data-page="protected">${icon('lock')}<span>Protected photos</span><span class="protected-count">${protectedItems().length}</span><span class="arrow">›</span></button><div class="home-bottom"><div class="small">${isOnline()?'On your device. In your hands.':'Keep sorting offline'}</div><p class="footnote">Demo library · ${remaining}  photos<br>Demo photos. Your own library stays untouched.</p><button class="text-button small" id="about-prototype" data-action="about">About this prototype</button></div></div>`}
-  function scopePage(){const issue=scopeProblem(),items=issue?[]:filtered(draft);const counts=(c)=>{const ps=issue?[]:filtered(draft,c);if(c==='duplicate'||c==='similar')return new Set(ps.map(p=>p.group)).size+'  group · '+ps.length+'  photos';return ps.length+'  photos'};return navigation('Choose a scope')+`<div class="content" style="padding-top:25px"><div class="eyebrow">${modeName(draftMode)} · Demo library</div><h1>What shall we sort?</h1><p class="section-label">What to sort</p><div class="rows">${['all','duplicate','similar'].map(c=>{const title=categoryName(c);return `<button class="row category-row ${draft.category===c?'selected':''}" id="category-${c}" data-action="category" data-category="${c}" aria-pressed="${draft.category===c}"><span class="check" aria-hidden="true">${draft.category===c?'✓':''}</span><span class="row-copy row-title">${title}</span><span class="row-count">${counts(c)}</span></button>`}).join('')}</div><details class="photo-types" ${!['all','duplicate','similar'].includes(draft.category)?'open':''}><summary>More photo types</summary><div class="rows">${CATEGORIES.filter(([c])=>!['all','duplicate','similar'].includes(c)).map(([c,title])=>`<button class="row category-row ${draft.category===c?'selected':''}" id="category-${c}" data-action="category" data-category="${c}" aria-pressed="${draft.category===c}"><span class="check" aria-hidden="true">${draft.category===c?'✓':''}</span><span class="row-copy row-title">${title}</span><span class="row-count">${counts(c)}</span></button>`).join('')}</div></details><p class="section-label">Your scope</p><div class="rows"><button class="row compact" id="toggle-date" data-action="toggle-date" aria-expanded="${showTime}"><div class="row-copy"><span class="row-title">Date</span><div class="row-detail">${draft.start||draft.end?esc((draft.start||'Earliest')+' — '+(draft.end||'Latest')):'Any time'}</div></div><span class="arrow">${showTime?'−':'+'}</span></button>${showTime?`<div class="scope-fields"><div class="field"><label for="scope-start">Start date</label><input id="scope-start" type="date" value="${draft.start}"></div><div class="field"><label for="scope-end">End date</label><input id="scope-end" type="date" value="${draft.end}"></div><div class="preset-row"><button id="date-trip" data-action="date-trip">August trip</button><button id="date-clear" data-action="date-clear">Any time</button></div><p class="footnote">Both dates are included. Demo dates: August–September 2026.</p></div>`:''}<button class="row compact" id="toggle-location" data-action="toggle-location" aria-expanded="${showLocation}"><div class="row-copy"><span class="row-title">Location</span><div class="row-detail">${esc(placeSummary(draft))}</div></div><span class="arrow">${showLocation?'−':'+'}</span></button>${showLocation?locationFields():''}</div><div class="rows"><button class="row compact" id="scope-origins" data-action="source-filters"><span class="row-copy"><span class="row-title">Camera & source</span><span class="row-detail filter-summary">${esc(originSummary(draft))}</span></span><span class="arrow">›</span></button><button class="row compact" id="scope-tagging" data-action="start-tagging" ${!items.length?'disabled':''}>Label photo sources</button><button class="text-button" data-action="scope-clear">Clear all filters</button></div>${issue?`<p class="scope-error" role="alert">${issue}</p>`:''}<p class="footnote" style="margin-top:15px">Categories can overlap. Demo groups are preset, without actual duplicate detection. Photo origin cannot be reliably inferred.</p></div><div class="footer"><button id="start-session" class="primary" data-action="start" ${!items.length||issue?'disabled':''}>${items.length?'Start sorting '+items.length+'  photos':'No photos in this scope'}</button><p class="footer-note">${draft.category==='duplicate'||draft.category==='similar'?'Only photos inside this scope are selected':'All filters work together'}</p></div>`}
-  function workHeader(){const s=session();return navigation('Sorting','home',`<button id="open-review-top" data-action="review">To remove ${pending().length}</button>`)+`<div class="work-head"><div class="work-heading"><h1>${categoryName(s.scope.category)}</h1><span class="small muted">Demo library</span></div><div class="segment" role="group" aria-label="Sorting mode"><button id="mode-swipe" data-action="switch-mode" data-mode="swipe" aria-pressed="${s.mode==='swipe'}">Swipe to sort</button><button id="mode-batch" data-action="switch-mode" data-mode="batch" aria-pressed="${s.mode==='batch'}">Select in bulk</button></div><div class="progress-line" aria-hidden="true"><span style="width:${s.ids.length?countDecided()/s.ids.length*100:0}%"></span></div><div class="work-subtitle"><span>${countDecided()} / ${s.ids.length}  reviewed${later().length?' · '+later().length+'  for later':''}</span><button id="task-scope" data-action="task-scope" style="font-size:12px;min-height:24px;padding:0">View scope</button></div></div>`}
-  function reviewLink(){return `<button class="review-link" id="open-review" data-action="review"><span>Review removal list <span class="small">${pending().length}  photos</span></span><span class="arrow">›</span></button>`}
-  function groupMembers(group){return taskPhotos().filter(p=>p.group===group)}
-  function swipePage(){const s=session(),p=byID(s.ids[s.cursor]);if(!p)return `<div class="empty"><h2>All done for now</h2><p>${countDecided()}  reviewed${later().length?'; '+later().length+' saved for later':''}。<br>Review your choices, or switch to the grid to take another look.</p><button class="primary" id="finished-review" data-action="review">Review ${pending().length}  photos to remove</button>${later().length?'<button id="review-later" data-action="review-later">Revisit later items</button>':''}<button id="browse-again" data-action="browse-again">Browse from the beginning</button><button id="undo-decision" data-action="undo" ${!s.history.length?'disabled':''}>Undo last action</button></div>`;const g=p.group&&GROUPS[p.group],members=p.group?groupMembers(p.group):[];return `<div class="photo-stage" id="swipe-stage" aria-label="Photo preview. Swipe left to remove or right to keep.">${image(p)}<div class="photo-labels"><span class="badge">${typeLabel(p)}</span>${p.favorite?'<span class="badge">♡ Favorite</span>':''}</div><div id="swipe-hint" class="swipe-hint" aria-hidden="true"></div></div><div class="photo-info"><div class="top"><strong>${p.name}</strong><span class="small muted">${s.cursor+1} / ${s.ids.length}</span></div><p class="photo-meta">${dateLabel(p)} · ${p.place}</p><p class="photo-meta">${p.cloud?'☁ Thumbnail example · You can still mark it':decisionLabel(decision(p.id))}</p>${p.live?'<button class="text-button small" id="live-info" data-action="live-info">About Live Photos</button>':''}</div>${g&&members.length>=2?`<div class="group-context"><div class="small"><strong>${g.type==='duplicate'?'Duplicate':'Similar'} group · ${members.length}  in this scope</strong><div class="mini-strip">${members.map(m=>`<button class="${p.id===m.id?'active':''}" id="jump-${m.id}" data-action="jump" data-id="${m.id}" aria-label="View ${m.name}">${image(m)}${decision(m.id)?`<span class="mini-mark">${decisionLabel(decision(m.id))}</span>`:''}</button>`).join('')}</div></div><button id="compare-current" data-action="compare" data-group="${p.group}">Compare ›</button></div>`:''}<div class="swipe-actions"><div class="main-actions"><button class="danger" id="swipe-delete" data-action="decide" data-value="delete" data-id="${p.id}">Delete ${icon('x')}</button><button id="swipe-keep" data-action="decide" data-value="keep" data-id="${p.id}">Keep ${icon('check')}</button></div><button class="protect-action" id="swipe-protect" data-action="protect" data-id="${p.id}">${icon('lock')} Protect</button><p class="action-explanation">Undo any choice. Review before deleting.</p><div class="minor-actions"><button id="undo-decision" data-action="undo" ${!s.history.length?'disabled':''}>↶ Undo</button><button id="swipe-later" data-action="decide" data-value="later" data-id="${p.id}">Review later</button></div>${reviewLink()}</div>`}
-  function tile(p){return `<div class="tile"><button class="tile-image" id="select-${p.id}" data-action="toggle-select" data-id="${p.id}" aria-label="${decision(p.id)==='delete'?'Unselect':'Select to remove'}：${esc(p.name)}" aria-pressed="${decision(p.id)==='delete'}">${image(p,'loading="lazy"')}<span class="check" aria-hidden="true">✓</span>${p.live||p.kind!=='photo'?`<span class="type-label">${typeLabel(p)}</span>`:''}${decision(p.id)==='keep'||decision(p.id)==='later'?`<span class="keep-label">${decisionLabel(decision(p.id))}</span>`:''}</button><div class="tile-detail"><span>${p.cloud?'☁ Thumbnail':p.date.slice(5,10).replace('-','/')}</span><button id="detail-${p.id}" data-action="detail" data-id="${p.id}" aria-label="View ${esc(p.name)} details">View</button></div></div>`}
-  function batchPage(){const ps=taskPhotos(),groups=[...new Set(ps.filter(p=>p.group).map(p=>p.group))].filter(id=>groupMembers(id).length>=2);let sections=groups.map(id=>{const g=GROUPS[id],members=groupMembers(id);return `<section class="grid-section"><div class="grid-section-head"><h3>${g.type==='duplicate'?'Duplicate':'Similar'} · ${g.name}</h3><button id="compare-${id}" data-action="compare" data-group="${id}">Compare ${members.length}  photos ›</button></div><p class="grid-section-note">${g.type==='duplicate'?'Preset identical demo images':'Similar covers can contain different motion'} · Keep as many as you like</p><div class="photo-grid">${members.map(tile).join('')}</div></section>`}).join('');const other=ps.filter(p=>!groups.includes(p.group));if(other.length)sections+=`<section class="grid-section"><div class="grid-section-head"><h3>${groups.length?'Other photos':'This session'}</h3><span class="small muted">${other.length}  photos</span></div><div class="photo-grid">${other.map(tile).join('')}</div></section>`;if(!ps.length)sections='<div class="empty"><h2>All done for now</h2><p>Your choices are saved. You can review the removal list.</p></div>';return `<div class="grid-toolbar"><span>${pending().length}  to remove</span><div><button id="batch-undo" data-action="undo" ${!session().history.length?'disabled':''}>Undo</button><span style="padding:0 8px;color:#ccc">·</span><button id="select-all" data-action="select-all">${pending().length===ps.length?'Clear selection':'Select this scope'}</button></div></div>${sections}<div class="footer"><button class="primary" id="batch-review" data-action="review">Review removal list · ${pending().length}  photos</button><p class="footer-note">Selecting does not delete photos</p></div>`}
-  function work(){if(!session())return home();return workHeader()+(session().mode==='swipe'?swipePage():batchPage())}
-  function review(){const ps=pending();return navigation('Review removal list','work')+`<div class="review-intro"><div class="eyebrow">Demo action</div><h1>${ps.length}  to remove</h1><p>One more look. Remove a photo from this list to keep it.<br>Only selected demo photos in this session are affected.</p>${session().error?`<div class="status-error" role="alert">${esc(errorText())}</div>`:''}</div>${ps.length?`<div style="padding:0 24px 28px">${ps.map(p=>`<div class="review-row" id="review-row-${p.id}">${image(p)}<div class="row-copy"><strong>${p.name}</strong><div class="row-detail">${typeLabel(p)}${p.cloud?' · Thumbnail only':''}<br>${p.date.slice(0,10)}</div></div><button id="remove-${p.id}" data-action="remove-review" data-id="${p.id}">Keep</button></div>`).join('')}</div><div class="footer"><button id="delete-demo" class="primary danger" data-action="delete-demo">Remove demo photos: ${ps.length}  photos</button><div class="actions" style="margin-top:6px"><button id="simulate-failure" data-action="simulate-failure" class="small">Simulate a failed attempt</button><button id="resume-later" data-action="resume-later" class="small">Continue later</button></div><p class="footer-note">No real photos are affected. No storage estimate is made.</p></div>`:`<div class="empty"><h2>Nothing here yet</h2><p>Go back and choose photos to remove.<br>Viewing a photo does not select it for removal.</p><button id="empty-back" class="primary" data-action="nav" data-page="work">Keep sorting</button></div>`}`}
-  function result(){const r=state.lastResult||{count:0,date:''};return navigation('Result')+`<div class="result-content"><div class="eyebrow">Demo complete</div><div class="result-number">${r.count}<span style="font-size:22px;letter-spacing:0;font-weight:400;margin-left:8px"> photos</span></div><h1>All taken care of</h1><p class="intro">These items were removed from the demo library.<br>Your own photo library is unchanged.</p><div class="result-list"><div><span>Demo photos remaining</span><span>${libraryPhotos().length}  photos</span></div><div><span>Not yet submitted</span><span>${pending().length}  photos</span></div></div><div class="stack">${session()?.ids.length?'<button class="primary" id="result-continue" data-action="nav" data-page="work">Continue this session</button>':''}<button class="secondary" id="result-home" data-action="nav" data-page="home">Home</button><button id="result-reset" data-action="reset">Reset all demo data</button></div><p class="footnote" style="margin-top:24px">The iOS app uses system deletion confirmation. Deletion affects your iCloud library and usually moves photos to Recently Deleted. This website does not use PhotoKit.</p></div>`}
-  function render(){const focusID=document.activeElement?.id;app.innerHTML=polishCopy((saveError?'<div class="save-warning" role="alert">Your browser cannot save progress. Please keep this page open.</div>':'')+({home,scope:scopePage,work,review,result,queue:queuePage,protected:protectedPage,tagging:taggingPage}[page]||home)());bindImages(app);if(focusID){const el=document.getElementById(focusID);if(el&&el.tagName!=='INPUT')el.focus({preventScroll:true})}if(page==='work'&&session()?.mode==='swipe')bindSwipe()}
+  function scopeDescription(scope){let parts=[];if(scope.start||scope.end)parts.push((scope.start||'Earliest')+'  to  '+(scope.end||'Latest'));if(scope.placeQuery||scope.placeID||scope.unknownPlace)parts.push(placeSummary(scope));else if(scope.location)parts.push('Previous coordinate scope');if(originSummary(scope)!=='Any')parts.push(originSummary(scope));if(detailSummary(scope))parts.push(detailSummary(scope));return parts.join(' · ')||'Any time · Anywhere'}
+  // Looking at the first photo never starts or replaces a saved task.
+  function landingIDs(){return swipeCandidates(defaultScope()).map(p=>p.id)}
+  function swipeCandidates(scope,category=scope.category){
+    return filtered(scope,category).filter(p=>!state.queue?.[p.id]);
+  }
+  function makeSession(ids,scope,implicit=false){
+    return {id:Date.now().toString(),createdAt:new Date().toISOString(),mode:'swipe',implicit,
+      scope:JSON.parse(JSON.stringify(scope)),ids,decisions:{},cursor:0,history:[],error:null};
+  }
+  function scopeKey(scope){
+    const fields={...defaultScope(),...scope};
+    if(fields.placeID||fields.unknownPlace)fields.placeQuery='';
+    if(!fields.location){delete fields.lat;delete fields.lon;delete fields.radius;}
+    return JSON.stringify(Object.keys(fields).sort().flatMap(key=>{
+      const value=fields[key];
+      if(!Array.isArray(value))return [[key,value]];
+      return value.length?[[key,[...value].sort()]]:[];
+    }));
+  }
+  function canResume(){
+    const s=session();
+    return s&&!s.implicit&&remainingIDs().length>0&&scopeKey(s.scope)===scopeKey(draft);
+  }
+  function newTask(){
+    if(canResume()){goto('home');return}
+    if(scopeProblem()||!swipeCandidates(draft).length)return;
+    const create=()=>{
+      const ids=swipeCandidates(draft).map(p=>p.id);
+      if(!ids.length){render();return}
+      const previous=session();
+      state.session=makeSession(ids,draft);
+      if(!save()){state.session=previous;render();return}
+      goto('home');
+    };
+    if(session()&&(remainingIDs().length||reviewItems().length)){
+      confirmDialog('Start a new session?','Your previous choices stay in the review list under Advanced.','Start new session',create,false);
+    }else create();
+  }
+  function categoryRow(c){
+    const selected=draft.category===c;
+    const count=scopeProblem()?0:swipeCandidates(draft,c).length;
+    return `<button class="row category-row ${selected?'selected':''}" id="category-${c}" data-action="category" data-category="${c}" aria-pressed="${selected}">
+      <span class="check" aria-hidden="true">${selected?icon('check'):''}</span>
+      <span class="row-copy row-title">${categoryName(c)}</span><span class="row-count">${count}  photos</span>
+    </button>`;
+  }
+  function dateFields(){
+    return `<div class="scope-fields">
+      <div class="field"><label for="scope-start">Start date</label><input id="scope-start" type="date" value="${esc(draft.start)}"></div>
+      <div class="field"><label for="scope-end">End date</label><input id="scope-end" type="date" value="${esc(draft.end)}"></div>
+      <div class="preset-row"><button id="date-trip" data-action="date-trip">August trip</button><button id="date-clear" data-action="date-clear">Any time</button></div>
+      <p class="footnote">Both dates are included. Demo dates: August–September 2026.</p>
+    </div>`;
+  }
+  function scopePage(){
+    const issue=scopeProblem(),resume=canResume();
+    const count=issue?0:resume?remainingIDs().length:swipeCandidates(draft).length;
+    const media=['live','video','screenrecord','burst'];
+    const dates=draft.start||draft.end?esc((draft.start||'Earliest')+' — '+(draft.end||'Latest')):'Any time';
+    const info=infoSummary(draft),hasFilters=scopeKey(draft)!==scopeKey(defaultScope());
+    const remaining=session()?remainingIDs().length:0;
+    return navigation('Advanced')+`<div class="content scope-page">
+      ${remaining||queueItems().length?`<div class="rows saved-round">
+        ${remaining?`<button class="row compact" id="resume-session" data-action="nav" data-page="home">
+          ${icon('right')}<span class="row-copy row-title">Resume</span><span class="filter-value">${remaining} left</span><span class="arrow">›</span>
+        </button>`:''}
+        ${queueItems().length?`<button class="row compact" id="pending-queue" data-action="nav" data-page="queue">
+          ${icon('clock')}<span class="row-copy row-title">To remove & later</span><span class="row-count">${queueItems().length}</span><span class="arrow">›</span>
+        </button>`:''}
+      </div>`:''}
+      <div class="scope-label"><h1>Choose cleanup scope</h1>
+        ${hasFilters?`<button id="clear-scope" data-action="scope-clear">${icon('reset')}Clear all filters</button>`:''}
+      </div>
+      <div class="rows">
+        <button class="row compact" id="scope-info" data-action="open-info">
+          <span class="info-icon">${icon('info')}</span>
+          <span class="row-copy"><span class="row-title">Photo info</span>
+          <span class="row-detail filter-summary">${info==='Any'?'Location, camera, lens, format and more':esc(info)}</span></span><span class="arrow">›</span>
+        </button>
+        <button class="row compact" id="toggle-location" data-action="toggle-location" aria-expanded="${showLocation}">
+          <span class="info-icon">${icon('place')}</span><span class="row-copy row-title">Location</span>
+          <span class="filter-value">${esc(placeSummary(draft))}</span><span class="arrow">${showLocation?'−':'+'}</span>
+        </button>${showLocation?locationFields():''}
+        <button class="row compact" id="scope-origins" data-action="source-filters">
+          <span class="info-icon">${icon('cameras')}</span><span class="row-copy row-title">Camera & source</span>
+          <span class="filter-value">${esc(originSummary(draft))}</span><span class="arrow">›</span>
+        </button>
+        <button class="row compact" id="toggle-date" data-action="toggle-date" aria-expanded="${showTime}">
+          <span class="info-icon">${icon('calendar')}</span><span class="row-copy row-title">Date</span>
+          <span class="filter-value">${dates}</span><span class="arrow">${showTime?'−':'+'}</span>
+        </button>${showTime?dateFields():''}
+      </div>
+      <h2 class="section-label">Content & type</h2>
+      <div class="rows">
+        ${categoryRow('all')}
+        <details class="photo-types" ${CONTENT[draft.category]?'open':''}><summary>Photo content</summary>
+          ${Object.keys(CONTENT).map(categoryRow).join('')}
+        </details>
+        ${['screenshot','similar','duplicate'].map(categoryRow).join('')}
+        <details class="photo-types" ${media.includes(draft.category)?'open':''}><summary>More photo types</summary>
+          ${media.map(categoryRow).join('')}
+        </details>
+      </div>
+      <p class="footnote">Categories and groups are simulated. New rounds skip protected photos and items in your review list.</p>
+      ${!isOnline()?'<div class="offline-note" role="status">Sorting offline · Choices saved locally</div>':''}
+      <div class="rows scope-records">
+        <button class="row compact" id="protected-photos" data-action="nav" data-page="protected">${icon('lock')}<span class="row-copy">Protected photos</span><span class="protected-count">${protectedItems().length}</span><span class="arrow">›</span></button>
+        <button class="row compact" id="scope-tagging" data-action="start-tagging" ${issue||!filtered(draft).length?'disabled':''}>${icon('label')}<span class="row-copy">Label photo sources</span><span class="arrow">›</span></button>
+      </div>
+      <button class="text-button small" id="about-prototype" data-action="about">About this prototype</button>
+    </div>
+    <div class="footer scope-footer">
+      <div role="status"><strong>${resume?`${count} left`:`${count}  photos`}</strong><span>Left to mark, right to keep</span></div>
+      <button id="start-session" class="primary" data-action="start" ${count?'':'disabled'}>${resume?'Resume':'Start cleanup'} ${icon('right')}</button>
+      ${issue||!count?`<p class="scope-error" role="alert">${issue||'No photos to swipe. Try changing the filters.'}</p>`:''}
+    </div>`;
+  }
+  function home(){
+    const revisit=page==='revisit';
+    const s=revisit?null:session(),ids=revisit?[revisitID]:remainingIDs();
+    const p=byID(ids[0]),count=revisit?0:reviewItems().length;
+    const date=p&&new Date(p.date);
+    const title=date&&!Number.isNaN(+date)
+      ? `<time datetime="${p.date}">${dateFormat.format(date)}<small>${weekdayFormat.format(date)} · ${timeFormat.format(date)}</small></time>`
+      : p?'Date unknown':'Photos';
+    const header=revisit?navigation('Review later','queue'):`<header class="swipe-header">
+      <button id="undo-decision" data-action="undo" aria-label="Undo last action" title="Undo last action" ${s?.history.length?'':'disabled'}>${icon('undo')}</button>
+      <h1 aria-live="polite" aria-atomic="true">${title}</h1>
+      <button id="home-tools" data-action="nav" data-page="scope">${icon('advanced')}Advanced</button>
+    </header>`;
+    const scope=s&&!s.implicit?`<div class="pool-progress">
+      <button id="task-scope" data-action="task-scope">
+        ${icon('advanced')}<span>${categoryName(s.scope.category)} · ${esc(scopeDescription(s.scope))}</span>
+      </button>
+      <span>Seen ${s.ids.length-ids.length} / ${s.ids.length}</span>
+      <progress max="${Math.max(1,s.ids.length)}" value="${s.ids.length-ids.length}" aria-label="Round progress"></progress>
+    </div>`:'';
+    const start=`<section class="swipe-shell" aria-label="Pixort · Keep what you love.">${header}${scope}`;
+    if(!p)return start+`<div class="empty" id="pool-complete">
+      ${icon('done')}<h2>${s?'All done for now':'No photos in this scope'}</h2>
+      ${count?`<button class="primary" id="finished-review" data-action="finish">Review ${count}  photos to remove</button>`:''}
+      <button class="${count?'secondary':'primary'}" id="change-pool" data-action="nav" data-page="scope">Choose another set</button>
+      ${queueItems().length?'<button id="review-later" data-action="nav" data-page="queue">Review list</button>':''}
+    </div></section>`;
+    const next=byID(ids[1]),total=s?.ids.length??ids.length;
+    const members=groupForCard(p);
+    const reviewLabel=count?`Done. Review ${count} photos for removal`:'Finish sorting';
+    return start+`
+      <div class="photo-stage" id="swipe-stage">
+        <button id="swipe-detail" data-action="detail" data-id="${p.id}" aria-label="${p.name} · Photo preview. Swipe left to remove or right to keep.">
+          ${next?image(next,`aria-hidden="true" fetchpriority="low" decoding="async" class="upcoming ${next.image===screenshot?'screenshot':''}"`):''}
+          ${image(p,`fetchpriority="high" decoding="sync" class="current ${p.image===screenshot?'screenshot':''}"`)}
+        </button>
+        <button id="swipe-protect" data-action="protect" data-id="${p.id}" aria-label="Favorite and protect from future cleanup" title="Favorite and protect from future cleanup">${icon('heart')}</button>
+        <div id="swipe-hint" class="swipe-hint" aria-hidden="true">
+          <span class="mark-hint">${icon('trash')}To remove</span><span class="keep-hint">${icon('right')}Keep</span>
+        </div>
+        <div class="photo-info" aria-live="polite" aria-atomic="true">
+          <span class="visually-hidden">${p.name}</span>
+          <span class="card-meta">${typeLabel(p)}${p.lat!==null?' · '+p.place.split(' · ')[0]:''}${p.cloud?' · Thumbnail only':''}${decision(p.id)?' · '+decisionLabel(decision(p.id)):''}</span>
+          ${members.length>1?`<button id="view-group" data-action="preview-group" data-id="${p.id}">View set (${members.length})</button>`:''}
+          ${revisit?'':`<button id="swipe-later" data-action="decide" data-value="later" data-id="${p.id}" aria-label="Review later" title="Review later">${icon('clock')}</button>`}
+          ${!scope&&!revisit?`<span>${total-ids.length+1} / ${total}</span>`:''}
+        </div>
+      </div>
+      <div class="swipe-actions">
+        <div class="main-actions">
+          <button id="swipe-delete" data-action="decide" data-value="delete" data-id="${p.id}" aria-label="Swipe left to mark for removal" title="Swipe left to mark for removal">${icon('trash')}</button>
+          ${revisit?'<button id="revisit-back" data-action="nav" data-page="queue">Back</button>':
+            `<button id="swipe-done" data-action="finish" aria-label="${reviewLabel}" title="${reviewLabel}">${icon('done')}${count?`<span aria-hidden="true">${count}</span>`:''}</button>`}
+          <button id="swipe-keep" data-action="decide" data-value="keep" data-id="${p.id}" aria-label="Swipe right to keep" title="Swipe right to keep">${icon('right')}</button>
+        </div>
+      </div>
+    </section>`;
+  }
+  // Comparisons show context inside this pool. Decisions stay on the current card.
+  function groupForCard(photo){
+    if(page!=='home'||!photo?.group||remainingIDs()[0]!==photo.id)return [];
+    const photos=session()?taskPhotos():landingIDs().map(byID);
+    return [photo,...photos.filter(item=>item.id!==photo.id&&item.group===photo.group)];
+  }
+  function previewGroup(id){
+    const members=groupForCard(byID(id));
+    if(members.length<2)return;
+    openDialog(`<div class="dialog-head"><h2>Compare photos</h2><button id="group-back" data-action="dialog-close">Back</button></div>
+      <div class="group-preview">${members.map(photo=>`<figure>
+        ${image(photo)}
+        <figcaption><strong>${photo.id===id?'Current photo':photo.name}</strong> · ${typeLabel(photo)}<br>${dateLabel(photo)}</figcaption>
+      </figure>`).join('')}</div>`,{type:'group-preview'});
+  }
+  function review(){
+    const ps=reviewItems();
+    if(!ps.length)return roundComplete();
+    return navigation('Review removal list')+`<div class="review-intro"><div class="eyebrow">Demo action</div><h1>${ps.length}  to remove</h1><p>One more look. Remove a photo from this list to keep it.<br>Only selected demo photos in this session are affected.</p>${session().error?`<div class="status-error" role="alert">${esc(errorText())}</div>`:''}</div><div style="padding:0 24px 28px">${ps.map(p=>`<div class="review-row" id="review-row-${p.id}">${image(p,`data-preview="${p.id}"`)}<div class="row-copy"><strong>${p.name}</strong><div class="row-detail">${typeLabel(p)}${p.cloud?' · Thumbnail only':''}<br>${p.date.slice(0,10)}</div></div><button id="remove-${p.id}" data-action="remove-review" data-id="${p.id}">Keep</button></div>`).join('')}</div><div class="footer"><button id="delete-demo" class="primary danger" data-action="delete-demo">Remove demo photos: ${ps.length}  photos</button><div class="actions" style="margin-top:6px"><button id="simulate-failure" data-action="simulate-failure" class="small">Simulate a failed attempt</button><button id="resume-later" data-action="resume-later" class="small">Continue later</button></div><p class="footer-note">Only demo items are affected. Your photos stay untouched.</p></div>`;
+  }
+  function roundComplete(){
+    return `<section class="empty round-end" role="status">${icon('done')}
+      <h2>All done for now</h2><p>Nothing to delete. Unseen photos will be here next time.</p>
+      <button class="primary" id="resume-sorting" data-action="nav" data-page="home">Keep sorting</button>
+      <button data-action="nav" data-page="scope">Advanced</button>
+    </section>`;
+  }
+  // Demo shots have no original file or pixel dimensions. These are the same
+  // media-type fallback estimates as the native PhotoStorageEstimator.
+  function estimatedBytes(p){
+    if(p.kind==='screenrecord')return 12000000;
+    if(p.kind==='video')return 18000000;
+    if(p.kind==='screenshot')return 650000;
+    return 2200000+(p.live?2400000:0);
+  }
+  function result(){
+    const receipt=state.lastResult;
+    if(!receipt)return roundComplete();
+    const bytes=receipt.estimatedBytes;
+    const scale=bytes>=1000000?1000000:1000;
+    const size=bytes?new Intl.NumberFormat(locale,{maximumFractionDigits:1}).format(bytes/scale):'—';
+    const more=receipt.fromQueue&&queueItems().length;
+    return `<section class="deletion-result" aria-labelledby="result-title">
+      <div class="receipt" role="status">
+        ${icon('done')}
+        <h1 id="result-title" tabindex="-1">All done for now</h1>
+        <dl class="receipt-stats">
+          <div><dt>Removed this time</dt><dd id="result-count">${receipt.count} <small>${receipt.count===1?'item':'items'}</small></dd></div>
+          <div><dt>Estimated savings</dt><dd id="result-size">${size} <small>${bytes?(scale===1000000?'MB':'KB'):''}</small></dd></div>
+        </dl>
+        <p class="footnote">Demo estimate only. Your library and device storage are unchanged.</p>
+      </div>
+      <div class="stack">
+        ${more?'<button class="primary" id="result-queue" data-action="nav" data-page="queue">Review remaining items</button>':''}
+        <button class="${more?'secondary':'primary'}" id="result-home" data-action="nav" data-page="home">Home</button>
+        <button id="result-reset" data-action="reset">Reset all demo data</button>
+      </div>
+    </section>`;
+  }
+  let activeDissolve=null;
+  function render(){if(activeDissolve)return;const focusID=document.activeElement?.id;app.innerHTML=polishCopy((saveError?'<div class="save-warning" role="alert">Your browser cannot save progress. Please keep this page open.</div>':'')+({home,revisit:home,info:infoPage,scope:scopePage,finish:review,result,queue:queuePage,protected:protectedPage,tagging:taggingPage}[page]||home)());bindImages(app);if(focusID){const el=document.getElementById(focusID);if(el&&el.tagName!=='INPUT')el.focus({preventScroll:true})}if(page==='home'||page==='revisit')bindSwipe()}
   function polishCopy(html){return locale==='en-US'?html.replace(/\b(\d+)(\s+)((?:demo |similar |duplicate |selected |later |protected )?)(photos|items|groups|group)\b/g,(_,n,space,adjective,noun)=>n+space+adjective+(Number(n)===1?noun.replace(/s$/,''):noun.replace(/s$/,'')+'s')):html;}
   function errorText(){return 'Demo attempt failed. Your choices are saved for another review. No automatic retry.';}
   function bindImages(root){root.querySelectorAll('img').forEach(img=>img.addEventListener('error',()=>{img.src=placeholder;img.classList.add('image-fallback')},{once:true}))}
@@ -154,9 +533,45 @@
     openDialog(`<div class="dialog-inner"><h2>${items.length} photos to review</h2><p>Your unfinished choices are saved. Review first; nothing is deleted automatically.</p><div class="mini-strip" aria-label="Previews of your saved choices">${items.slice(0,4).map(p=>image(p,'style="width:64px;height:64px;object-fit:cover"')).join('')}</div><div class="actions"><button id="startup-later" data-action="dialog-close">Later</button><button id="startup-review" data-action="startup-review">Review now</button></div></div>`,{type:'startup-recovery'});
   }
   function confirmDialog(title,message,label,callback,destructive=true){openDialog(`<div class="dialog-inner"><h2>${esc(title)}</h2><p>${esc(message)}</p><div class="actions"><button id="confirm-cancel" data-action="dialog-close">Cancel</button><button id="confirm-accept" class="${destructive?'danger':''}" data-action="confirm">${esc(label)}</button></div></div>`,{type:'confirm',callback})}
-  function detail(id){const p=byID(id);if(!session()?.ids.includes(id)||isProtected(id))return;openDialog(`<div class="dialog-head"><h2>${p.name}</h2><button id="detail-done" data-action="dialog-close">Done</button></div>${image(p,'class="detail-image"')}<div class="detail-content"><h3>${decisionLabel(decision(id))}</h3><p>${dateLabel(p)} · ${p.place}<br>${typeLabel(p)}${p.cloud?' · Only a thumbnail is available locally (demo)':''}${p.favorite?' · Favorite':''}</p><p class="footnote">${esc(cameraTitle(p.camera))} · Demo camera metadata<br>${sourceTags(id).length?'Your labels: '+sourceTags(id).map(sourceTitle).join(' / '):'No source labels'}</p><button data-action="source-editor" data-id="${id}">Label source</button>${p.live?'<p>Live Photo example. This preview shows a still cover; the iOS app can load and play Live Photos on request.</p>':''}${p.kind==='video'||p.kind==='screenrecord'?'<p>This example shows video selection only, without playback.</p>':''}<div class="actions"><button id="detail-keep" class="secondary" data-action="detail-decide" data-id="${id}" data-value="keep">Keep ${icon('check')}</button><button id="detail-delete" class="secondary danger" data-action="detail-decide" data-id="${id}" data-value="delete">Delete ${icon('x')}</button><button id="detail-later" class="secondary" data-action="detail-decide" data-id="${id}" data-value="later">Later</button></div><button class="protect-action" id="detail-protect" data-action="protect" data-id="${id}">${icon('lock')} Protect</button></div>`,{type:'detail',id})}
-  function compare(group){const g=GROUPS[group],members=groupMembers(group);if(members.length<2)return;const recommended=members.find(p=>p.id===g.recommended)||members[0];openDialog(`<div class="dialog-head"><h2>${g.type==='duplicate'?'Duplicate':'Similar'} group · ${members.length}  photos</h2><button id="compare-done" data-action="dialog-close">Done</button></div><div class="detail-content"><h3>${g.name}</h3><p>${g.type==='duplicate'?'Preset identical demo images.':'Preset similar candidates. Matching covers may contain different motion.'}<br>Suggested to keep: ${recommended.name}. ${recommended.id===g.recommended?g.reason:'One photo inside this scope'}. You can keep more than one.</p></div><div class="compare-grid">${members.map(p=>`<div class="compare-item">${image(p)}<h3>${p.name}</h3><p>${typeLabel(p)}${p.cloud?' · Cloud example':''}</p><p>${decisionLabel(decision(p.id))}</p><button class="decision-button ${decision(p.id)==='keep'?'current':''}" id="group-keep-${p.id}" data-action="group-decide" data-id="${p.id}" data-group="${group}" data-value="keep">${decision(p.id)==='keep'?'✓ Kept':'Keep this photo'}</button><button class="decision-button ${decision(p.id)==='delete'?'current':''}" id="group-delete-${p.id}" data-action="group-decide" data-id="${p.id}" data-group="${group}" data-value="delete">${decision(p.id)==='delete'?'✓ Remove':'Select to remove'}</button><button id="group-only-${p.id}" data-action="keep-only" data-id="${p.id}" data-group="${group}">Keep this, select the rest</button><button class="protect-action" id="group-protect-${p.id}" data-action="protect" data-id="${p.id}">${icon('lock')} Protect</button></div>`).join('')}</div><div class="compare-footer"><button id="group-keep-all" data-action="group-keep-all" data-group="${group}">Keep the whole group</button><button id="group-later" data-action="group-later" data-group="${group}">Review this group later</button><button id="group-delete-all" class="danger" data-action="group-delete-all" data-group="${group}">Mark the whole group…</button></div>`,{type:'compare',group})}
-  function doDelete(){const ids=pending().map(p=>p.id);if(!ids.length)return;confirmDialog(`Remove demo photos: ${ids.length}  photos?`,'Only these demo photos will be removed. Photos outside the scope and your real library are unchanged.','Confirm demo removal',()=>{const s=session(),allowed=new Set(s.ids);const deleting=ids.filter(id=>allowed.has(id)&&s.decisions[id]==='delete'&&!isProtected(id));state.deleted=[...new Set([...state.deleted,...deleting])];s.ids=s.ids.filter(id=>!deleting.includes(id));deleting.forEach(id=>{delete s.decisions[id];delete state.queue[id];});s.history=[];s.error=null;s.cursor=s.ids.length?0:-1;state.lastResult={count:deleting.length,date:new Date().toISOString()};save();goto('result')})}
+  function detail(id){const p=byID(id);if(!p||isProtected(id)||id!==(page==='revisit'?revisitID:remainingIDs()[0]))return;openDialog(`<div class="dialog-head"><h2>${p.name}</h2><button id="detail-done" data-action="dialog-close">Done</button></div>${image(p,'class="detail-image"')}<div class="detail-content"><h3>${decisionLabel(decision(id))}</h3><p>${dateLabel(p)} · ${p.place}<br>${typeLabel(p)}${p.cloud?' · Only a thumbnail is available locally (demo)':''}${p.favorite?' · Favorite':''}</p><p class="footnote">${esc(cameraTitle(p.camera))} · Demo camera metadata<br>${sourceTags(id).length?'Your labels: '+sourceTags(id).map(sourceTitle).join(' / '):'No source labels'}</p><button data-action="source-editor" data-id="${id}">Label source</button>${p.live?'<p>Live Photo example. This preview shows a still cover; the iOS app can load and play Live Photos on request.</p>':''}${p.kind==='video'||p.kind==='screenrecord'?'<p>This example shows video selection only, without playback.</p>':''}</div>`,{type:'detail',id})}
+  function doDelete(){
+    const target=session(),ids=reviewItems().map(p=>p.id);
+    if(!ids.length)return;
+    confirmDialog(`Remove demo photos: ${ids.length}  photos?`,'Only these demo photos will be removed. Photos outside the scope and your real library are unchanged.','Confirm demo removal',()=>{
+      const s=session();
+      if(s!==target)return;
+      const allowed=new Set(reviewItems().map(p=>p.id));
+      removeDemoPhotos(ids.filter(id=>allowed.has(id)));
+    });
+  }
+  // Both entry points have already rechecked their own confirmed selection.
+  // The animation has no authority to select, delete or retry a photo.
+  function removeDemoPhotos(ids,fromQueue=false){
+    const removed=[...new Set(ids)].filter(id=>!state.deleted.includes(id)&&!isProtected(id)).map(byID).filter(Boolean);
+    if(!removed.length||activeDissolve)return;
+    const before=JSON.parse(JSON.stringify(state)),s=session();
+    for(const p of removed){
+      state.deleted.push(p.id);
+      delete state.queue[p.id];
+      if(s)delete s.decisions[p.id];
+    }
+    if(s&&s.ids.some(id=>ids.includes(id))){
+      s.ids=s.ids.filter(id=>!state.deleted.includes(id));
+      s.history=[];
+      s.error=null;
+      s.cursor=s.ids.findIndex(id=>!s.decisions[id]);
+    }
+    state.lastResult={count:removed.length,estimatedBytes:removed.reduce((sum,p)=>sum+estimatedBytes(p),0),
+      date:new Date().toISOString(),fromQueue};
+    if(!save()){
+      state=before;
+      render();
+      toast('Could not save. Your selection is still here.');
+      return;
+    }
+    reviewSelection.clear();
+    showDissolve(removed);
+  }
   const reviewSelection=new Set(),promptedIDs=new Set();
   const isOnline=()=>navigator.onLine&&!state.offlineDemo;
   const reasonLabel=r=>({marked:'Ready for your review',offline:'Saved while offline',preview:'Review the preview first',failed:'Last attempt did not finish'}[r]||'To review');
@@ -165,6 +580,7 @@
     state.queue=state.queue||{};
     enforceProtection();
     const s=session();if(!s)return;
+    if(s.inherited?.length)s.inherited=s.inherited.filter(id=>s.decisions[id]==='delete');
     for(const id of s.ids){
       const intent=s.decisions[id];
       if(intent==='delete'||intent==='later'){
@@ -172,29 +588,195 @@
       }else delete state.queue[id];
     }
   }
-  function offlineHome(){return `${!isOnline()?'<div class="offline-note" role="status">Sorting offline · Choices saved locally</div>':''}${queueItems().length?`<button class="pending-card" id="pending-queue" data-action="nav" data-page="queue"><span class="row-copy"><strong>To review ${queueItems().length}  items</strong><span class="row-detail">One more look. Your decision.</span></span><span class="arrow">›</span></button>`:''}`}
-  function queuePage(){const items=queueItems(),count=items.filter(p=>reviewSelection.has(p.id)&&state.queue[p.id].intent==='delete').length;return navigation('Review list')+`<div class="review-intro"><div class="eyebrow">Saved across sessions · Demo library</div><h1>${items.length}  items to review</h1><p>Take another look and select what to remove this time.<br>${isOnline()?'Connection restored. Nothing is deleted automatically.':'Your choices are saved offline. Unfinished items stay here.'}</p></div><div style="padding:0 24px">${items.map(p=>`<div class="review-row">${image(p)}<div class="row-copy"><strong>${p.name}</strong><div class="row-detail">${reasonLabel(state.queue[p.id].reason)}<br>${typeLabel(p)}</div><button id="queue-select-${p.id}" data-action="queue-select" data-id="${p.id}" aria-pressed="${reviewSelection.has(p.id)}">${reviewSelection.has(p.id)?'✓ Selected for deletion':'○ Select for deletion'}</button></div><button id="queue-keep-${p.id}" data-action="queue-keep" data-id="${p.id}">Keep instead</button><button class="protect-action" id="queue-protect-${p.id}" data-action="protect" data-id="${p.id}">${icon('lock')} Protect</button></div>`).join('')||'<p>Nothing to review.</p>'}</div><div class="footer"><button id="queue-delete" data-action="queue-delete" class="primary danger" ${count?'':'disabled'}>Remove selected: ${count}  photos</button><button id="queue-fail" data-action="queue-fail" ${count?'':'disabled'}>Simulate a failed attempt</button><p class="footer-note">Only checked items are processed. Your real library is unchanged.</p></div>`}
+  function queuePage(){
+    const items=queueItems(),count=items.filter(p=>reviewSelection.has(p.id)&&state.queue[p.id].intent==='delete').length;
+    return navigation('Review list','scope')+`<div class="review-intro">
+      <div class="eyebrow">Saved across sessions · Demo library</div>
+      <h1>${items.length}  items to review</h1>
+      <p>Take another look and select what to remove this time.<br>${isOnline()?'Connection restored. Nothing is deleted automatically.':'Your choices are saved offline. Unfinished items stay here.'}</p>
+    </div><div style="padding:0 24px">${items.map(p=>{
+      const record=state.queue[p.id],later=record.intent==='later';
+      return `<div class="review-row">${image(p,`data-preview="${p.id}"`)}
+        <div class="row-copy"><strong>${p.name}</strong><div class="row-detail">${reasonLabel(record.reason)}<br>${typeLabel(p)}</div>
+        ${later?`<button id="queue-revisit-${p.id}" data-action="queue-revisit" data-id="${p.id}">Swipe again</button>`:
+          `<button id="queue-select-${p.id}" data-action="queue-select" data-id="${p.id}" aria-pressed="${reviewSelection.has(p.id)}">${reviewSelection.has(p.id)?'✓ Selected for deletion':'○ Select for deletion'}</button>`}
+        </div>
+        ${later?'':`<button id="queue-keep-${p.id}" data-action="queue-keep" data-id="${p.id}">Keep instead</button>`}
+        <button class="protect-action" id="queue-protect-${p.id}" data-action="protect" data-id="${p.id}">${icon('lock')} Protect</button>
+      </div>`;
+    }).join('')||'<p>Nothing to review.</p>'}</div>
+    <div class="footer"><button id="queue-delete" data-action="queue-delete" class="primary danger" ${count?'':'disabled'}>Remove selected: ${count}  photos</button>
+      <button id="queue-fail" data-action="queue-fail" ${count?'':'disabled'}>Simulate a failed attempt</button>
+      <p class="footer-note">Only checked items are processed. Your real library is unchanged.</p>
+    </div>`;
+  }
+  function retainReviewChoice(s,id,value){
+    s.decisions[id]=value;
+    if(value==='delete')s.inherited=[...new Set([...(s.inherited||[]),id])];
+  }
   function queueDecision(id,value){
-    if(!state.queue[id]||isProtected(id))return;
+    if(!state.queue[id]||isProtected(id))return false;
+    const before=JSON.parse(JSON.stringify(state)),s=session();
     if(value==='keep')delete state.queue[id];
     else state.queue[id]={...state.queue[id],intent:'delete',reason:'marked'};
-    if(session()?.ids.includes(id))session().decisions[id]=value;
-    save();render();
+    // Revisiting Later is separate from the active pool, even if it contains this ID.
+    if(s?.ids.includes(id)){
+      retainReviewChoice(s,id,value);
+      for(const entry of s.history)retainReviewChoice(entry,id,value);
+    }
+    if(!save()){state=before;render();return false}
+    render();return true;
   }
   function deleteQueue(){
     const ids=queueItems().filter(p=>reviewSelection.has(p.id)&&state.queue[p.id].intent==='delete').map(p=>p.id);
     if(!ids.length)return;
     confirmDialog(`Remove selected: ${ids.length}  photos?`,'Only explicitly checked demo photos are processed. Other review items stay here.','Confirm demo removal',()=>{
-      const deleting=ids.filter(id=>state.queue[id]?.intent==='delete'&&!isProtected(id));
-      state.deleted=[...new Set([...state.deleted,...deleting])];
-      for(const id of deleting){delete state.queue[id];if(session())delete session().decisions[id];}
-      if(session()){session().ids=session().ids.filter(id=>!deleting.includes(id));session().history=[];session().cursor=session().ids.length?0:-1;}
-      state.lastResult={count:deleting.length,date:new Date().toISOString()};
-      reviewSelection.clear();save();goto('queue');toast(`Processed ${deleting.length}  demo photos`);
+      removeDemoPhotos(ids.filter(id=>reviewSelection.has(id)&&state.queue[id]?.intent==='delete'),true);
     });
   }
 
-  function icon(kind){const paths={x:'<path d="m6 6 12 12M18 6 6 18"/>',check:'<path d="m4 12 5 5L20 6"/>',lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',unlock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 7-2"/>'};return `<svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind]}</svg>`}
+  // Use only already-displayed, local thumbnails from this confirmation.
+  // A missing image, unavailable canvas or interrupted gesture cannot delay the receipt.
+  function showDissolve(photos){
+    const motion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const reveal=()=>{
+      goto('result');
+      document.getElementById('result-title')?.focus({preventScroll:true});
+    };
+    if(!motion||motion.matches||document.hidden||!window.requestAnimationFrame){reveal();return}
+    const images=photos.map(p=>document.querySelector(`img[data-preview="${p.id}"]`))
+      .filter(img=>img?.complete&&img.naturalWidth&&!img.classList.contains('image-fallback'));
+    if(!images.length){reveal();return}
+    let frame,watchdog;
+    function finish(){
+      if(activeDissolve!==finish)return;
+      activeDissolve=null;
+      cancelAnimationFrame(frame);
+      clearTimeout(watchdog);
+      document.removeEventListener('visibilitychange',finish);
+      document.removeEventListener('keydown',escape);
+      motion.removeEventListener?.('change',finish);
+      reveal();
+    }
+    function escape(event){if(event.key==='Escape')finish()}
+    activeDissolve=finish;
+    try{
+      page='dissolve';
+      document.getElementById('toast').hidden=true;
+      app.innerHTML=`<section class="dissolve">
+        <button class="secondary" id="skip-dissolve" data-action="skip-dissolve">Skip animation</button>
+        <canvas width="576" height="672" aria-hidden="true"></canvas>
+        <div class="visually-hidden" role="status">Finishing up</div>
+      </section>`;
+      window.scrollTo({top:0,behavior:'instant'});
+      document.getElementById('skip-dissolve').focus({preventScroll:true});
+      document.addEventListener('visibilitychange',finish);
+      document.addEventListener('keydown',escape);
+      motion.addEventListener?.('change',finish);
+      const draw=dustRenderer(app.querySelector('canvas'),images);
+      const start=performance.now();
+      function tick(now){
+        if(activeDissolve!==finish)return;
+        const elapsed=now-start;
+        if(elapsed>=1480){finish();return}
+        try{draw(elapsed)}catch{finish();return}
+        frame=requestAnimationFrame(tick);
+      }
+      watchdog=setTimeout(finish,1750);
+      tick(start);
+    }catch{finish()}
+  }
+
+  // Build a small, deliberately soft contact sheet once. The decoded pixels
+  // are sampled once, then only the alpha of departing grains changes.
+  function dustRenderer(canvas,images){
+    const ctx=canvas.getContext('2d');
+    const mosaic=document.createElement('canvas'),texture=document.createElement('canvas');
+    const w=texture.width=128,h=texture.height=images.length===1?88:106;
+    mosaic.width=48;
+    mosaic.height=Math.round(h/w*48);
+    const tiles=mosaic.getContext('2d'),layer=texture.getContext('2d');
+    const rows=Math.round(Math.sqrt(images.length));
+    let i=0;
+    for(let row=0;row<rows;row++){
+      const columns=Math.ceil((images.length-i)/(rows-row));
+      const tileW=mosaic.width/columns,tileH=mosaic.height/rows;
+      for(let col=0;col<columns;col++){
+        const img=images[i++],scale=Math.max(tileW/img.naturalWidth,tileH/img.naturalHeight);
+        tiles.drawImage(img,(img.naturalWidth-tileW/scale)/2,(img.naturalHeight-tileH/scale)/2,
+          tileW/scale,tileH/scale,col*tileW,row*tileH,tileW,tileH);
+      }
+    }
+    layer.beginPath();
+    layer.roundRect(0,0,w,h,13);
+    layer.clip();
+    layer.filter='blur(1.6px)';
+    layer.drawImage(mosaic,-2,-2,w+4,h+4);
+    const pixels=layer.getImageData(0,0,w,h),rgba=pixels.data;
+    const scale=2.8,left=(canvas.width-w*scale)/2,top=(canvas.height-h*scale)/2+18;
+    const batches=new Map();
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const offset=(y*w+x)*4;
+      if(rgba[offset+3]<12)continue;
+      const u=x/w,v=y/h,flow=Math.sin(11*v+5*u);
+      // A wind front erodes the upper-right corner first. Nearby grains
+      // share a current but drift different distances, like fine sand.
+      const edge=.62*(1-u)+.38*v+.05*flow+.024*Math.sin(33*v-17*u)+.105*(Math.random()-.5);
+      const brightness=.73+.39*Math.random();
+      const channel=n=>Math.min(255,Math.round(rgba[offset+n]*brightness/16)*16);
+      const key=`rgb(${channel(0)},${channel(1)},${channel(2)})`;
+      if(!batches.has(key))batches.set(key,[]);
+      batches.get(key).push({
+        offset,x:left+x*scale,y:top+y*scale,release:115+Math.max(0,Math.min(1,edge))*825,
+        life:415+Math.random()*135,size:1.45+1.95*Math.random(),
+        dx:90+Math.random()*200+flow*38,dy:68+Math.random()*172-flow*34,
+        curl:27*Math.cos(14*v-7*u)+26*(Math.random()-.5)
+      });
+    }
+    return elapsed=>{
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      for(const [color,grains] of batches){
+        ctx.fillStyle=color;
+        for(const grain of grains){
+          const t=(elapsed-grain.release)/grain.life;
+          if(t<=0)continue;
+          rgba[grain.offset+3]=0;
+          if(t>=1)continue;
+          const drift=t*(.57+.43*t),bend=Math.sin(Math.PI*t)*grain.curl;
+          const size=grain.size*(1-.55*t);
+          ctx.globalAlpha=1-t*t;
+          ctx.fillRect(grain.x+drift*grain.dx+bend,grain.y-drift*grain.dy+bend,size,size);
+        }
+      }
+      ctx.globalAlpha=1;
+      layer.putImageData(pixels,0,0);
+      ctx.drawImage(texture,left,top,w*scale,h*scale);
+    };
+  }
+
+  function icon(kind){const paths={
+    info:'<rect x="2" y="3" width="18" height="16" rx="3"/><circle cx="7" cy="8" r="1.5"/><path d="m3 16 5-4 3 2 4-5 4 4"/><circle cx="17" cy="17" r="5.5" fill="var(--bg)"/><path d="M17 16.5V20m0-6v.2"/>',
+    place:'<path d="M12 22s7-7 7-13a7 7 0 1 0-14 0c0 6 7 13 7 13Z"/><circle cx="12" cy="9" r="2.5"/>',
+    cameras:'<path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/><path d="M18.5 9.5h.2"/>',
+    orientation:'<rect x="2" y="3" width="11" height="15" rx="2"/><path d="M16 10h4a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H7m10-18 4 4m-4 0h4V3"/>',
+    pixels:'<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18m6-18v18M3 9h18M3 15h18"/><path d="M9 9h6v6H9Z" fill="currentColor"/>',
+    format:'<path d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm8 0v6h6M8 17l3-3 2 2 1.5-1.5 2.5 2.5M8 10h.3"/>',
+    lens:'<circle cx="12" cy="12" r="10"/><path d="m12 2-6 10m15-5H9m12 10L15 7m-3 15 6-10M3 17h12M3 7l6 10"/>',
+    focal:'<circle cx="12" cy="12" r="4"/><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3"/>',
+    iso:'<circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/><path d="M12 7a5 5 0 0 0 0 10Z" fill="currentColor"/>',
+    reset:'<path d="M3 4v6h6M3.5 10a9 9 0 1 1 .5 6"/>',
+    swipe:'<rect x="6" y="3" width="12" height="18" rx="3"/><path d="m3 9-2 3 2 3m18-6 2 3-2 3"/>',
+    clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+    label:'<path d="M4 4h9l8 8-9 9-8-8Z"/><circle cx="9" cy="9" r="1.2"/>',
+    calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+    back:'<path d="M15 5l-7 7 7 7"/>',
+    undo:'<path d="m9 4-6 6 6 6M3 10h11a6 6 0 0 1 0 12h-2" transform="translate(0 -1)"/>',
+    advanced:'<path d="M3 6h3m5 0h10M3 12h10m5 0h3M3 18h3m5 0h10"/><circle cx="8.5" cy="6" r="2.2"/><circle cx="15.5" cy="12" r="2.2"/><circle cx="8.5" cy="18" r="2.2"/>',
+    heart:'<path d="M12 21S2 15 2 8.8C2 3.2 8.1.8 12 6c3.9-5.2 10-2.8 10 2.8C22 15 12 21 12 21Z"/>',
+    trash:'<path d="M3.5 6.5h17M9 6.5V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.5M6 6.5l.9 13.2A1.5 1.5 0 0 0 8.4 21h7.2a1.5 1.5 0 0 0 1.5-1.3L18 6.5M10 10.5v6.3m4-6.3v6.3"/>',
+    done:'<circle cx="12" cy="12" r="9.25"/><path d="m8 12 2.6 2.8L16.5 9"/>',
+    right:'<path d="M3 12h18m-8-8 8 8-8 8"/>',
+    x:'<path d="m6 6 12 12M18 6 6 18"/>',check:'<path d="m4 12 5 5L20 6"/>',lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',unlock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 7-2"/>'};return `<svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind]}</svg>`}
   function protectedItems(){return Object.entries(state.protected||{}).map(([id,record])=>({id,photo:byID(id),protectedAt:record.protectedAt})).sort((a,b)=>b.protectedAt.localeCompare(a.protectedAt));}
   function enforceProtection(){
     if(!state.protected)return;
@@ -221,7 +803,7 @@
     state.protected[id]={protectedAt:new Date().toISOString()};
     enforceProtection();
     if(!save()){state=before;render();toast('Protection could not be saved. Please try again.');return false;}
-    reviewSelection.delete(id);render();toast('Protected. View from the home screen.');return true;
+    reviewSelection.delete(id);render();toast('Favorited and protected from future cleanup.');return true;
   }
   function requestUnprotect(id){
     if(page!=='protected'||!isProtected(id))return;
@@ -232,22 +814,92 @@
       render();toast('Unprotected. Available in your next new session.');
     });
   }
-  function protectedPage(){return navigation('Protected photos')+`<div class="content"><h1>Protected photos</h1><p class="intro">Protected photos stay out of cleanup. You can only unprotect them here.</p><p class="footnote protection-note">Protection applies only in Pixort. It is not a backup or a lock on your system library.</p><p class="section-label">${protectedItems().length} protected photos</p>${protectedItems().length?protectedItems().map(record=>`<div class="protected-row"><button class="protected-preview" id="protected-preview-${record.id}" data-action="protected-preview" data-id="${record.id}" aria-label="Preview protected photo">${record.photo?image(record.photo):icon('lock')}</button><div class="row-copy"><h3>${record.photo?record.photo.name:'Currently unavailable. Protection is still saved.'}</h3><p class="footnote">Protected on: ${new Intl.DateTimeFormat(locale,{dateStyle:'medium'}).format(new Date(record.protectedAt))}</p><button id="unprotect-${record.id}" data-action="unprotect" data-id="${record.id}">${icon('unlock')} Unprotect</button></div></div>`).join(''):'<div class="empty"><h2>No protected photos yet</h2><p>Tap Protect while sorting to keep a photo out of future cleanup.</p></div>'}</div>`}
+  function protectedPage(){return navigation('Protected photos','scope')+`<div class="content"><h1>Protected photos</h1><p class="intro">Protected photos stay out of cleanup. You can only unprotect them here.</p><p class="footnote protection-note">Protection applies only in Pixort. It is not a backup or a lock on your system library.</p><p class="section-label">${protectedItems().length} protected photos</p>${protectedItems().length?protectedItems().map(record=>`<div class="protected-row"><button class="protected-preview" id="protected-preview-${record.id}" data-action="protected-preview" data-id="${record.id}" aria-label="Preview protected photo">${record.photo?image(record.photo):icon('lock')}</button><div class="row-copy"><h3>${record.photo?record.photo.name:'Currently unavailable. Protection is still saved.'}</h3><p class="footnote">Protected on: ${new Intl.DateTimeFormat(locale,{dateStyle:'medium'}).format(new Date(record.protectedAt))}</p><button id="unprotect-${record.id}" data-action="unprotect" data-id="${record.id}">${icon('unlock')} Unprotect</button></div></div>`).join(''):'<div class="empty"><h2>No protected photos yet</h2><p>Tap Protect while sorting to keep a photo out of future cleanup.</p></div>'}</div>`}
   function protectedPreview(id){if(page!=='protected'||!isProtected(id)||!byID(id))return;const p=byID(id);openDialog(`<div class="dialog-head"><h2>Protected photos</h2><button data-action="dialog-close">Done</button></div>${image(p,'class="detail-image"')}<div class="detail-content"><h3>${p.name}</h3><p>${dateLabel(p)} · ${typeLabel(p)}</p><p>${icon('lock')} Protected</p><button data-action="source-editor" data-id="${id}" data-protected="true">Label source</button></div>`,{type:'protected-preview',id});}
 
   function settings(){openDialog(`<div class="dialog-head"><h2>Settings</h2><button data-action="dialog-close">Done</button></div><div class="dialog-inner"><p class="section-label">Appearance</p><div class="appearance-options" role="group" aria-label="Appearance">${[['system','System'],['light','Light'],['dark','Dark']].map(([value,title])=>`<button id="appearance-${value}" data-action="appearance" data-appearance="${value}" aria-pressed="${window.KachaAppearance.choice===value}">${title}<span aria-hidden="true">${window.KachaAppearance.choice===value?'✓':''}</span></button>`).join('')}</div><p class="footnote">System follows your device’s light or dark appearance.</p><div class="divider"></div><p class="section-label">Language</p><div class="language-options"><button data-action="language" data-language="system" aria-pressed="${languageChoice==='system'}">Follow system</button><button data-action="language" data-language="zh" aria-pressed="${languageChoice==='zh'}">简体中文</button><button data-action="language" data-language="en" aria-pressed="${languageChoice==='en'}">English</button></div><div class="divider"></div><button id="toggle-offline" data-action="toggle-offline">${state.offlineDemo?'Simulate online':'Simulate offline'}</button><p class="footnote">This setting simulates being offline. iCloud behavior needs testing on an iPhone.</p><button id="reset-demo" class="danger" data-action="reset">Reset demo data and choices</button></div>`,{type:'settings'});}
   function changeLanguage(value){
     try {
       localStorage.setItem('kacha.language',value);
-      sessionStorage.setItem('kacha.navigation',JSON.stringify({page,draft,draftMode,showTime,showLocation,tagIDs,tagSelection:[...tagSelection]}));
+      sessionStorage.setItem('kacha.navigation',JSON.stringify({page,draft,revisitID,showTime,showLocation,scopeBeforeInfo,infoField,tagIDs,tagSelection:[...tagSelection]}));
       location.reload();
     } catch(e){toast('Your browser cannot save progress. Please keep this page open.');}
   }
-  function about(){openDialog(`<div class="dialog-head"><h2>About this prototype</h2><button id="about-done" data-action="dialog-close">Done</button></div><div class="dialog-inner"><h3>Try the full sorting flow</h3><p>Two modes, date and location scopes, group comparison, review, failure recovery, and saved progress. Decisions stay in this browser.</p><h3>You are using a demo library</h3><p>These are sample photos with simulated dates, places, media types, and groups. This preview does not access PhotoKit, detect real duplicates, or play Live Photos. See the project documentation for the iOS app's capabilities and test results.</p><div class="about-links"><a href="../docs/PRD.md" target="_blank" rel="noopener">Product requirements ↗</a><a href="../docs/ASSET_CREDITS.md" target="_blank" rel="noopener">Photo credits ↗</a></div><button id="reset-demo" class="danger text-button" data-action="reset">Reset demo data and choices</button></div>`)}
-  function bindSwipe(){const stage=document.getElementById('swipe-stage');if(!stage)return;let start=null;stage.addEventListener('pointerdown',e=>{if(e.button!==0)return;start={x:e.clientX,y:e.clientY,id:e.pointerId};stage.setPointerCapture(e.pointerId)});stage.addEventListener('pointermove',e=>{if(!start)return;const dx=e.clientX-start.x,dy=e.clientY-start.y,h=document.getElementById('swipe-hint');if(Math.abs(dx)>25&&Math.abs(dx)>Math.abs(dy)*1.3){h.textContent=dx>0?'Keep ✓':'Delete ×';h.style.opacity=Math.min(Math.abs(dx)/200,.85);h.style.color=dx>0?'var(--text)':'var(--red)'}else h.style.opacity=0});const end=e=>{if(!start)return;const dx=e.clientX-start.x,dy=e.clientY-start.y;start=null;document.getElementById('swipe-hint').style.opacity=0;if(Math.abs(dx)>75&&Math.abs(dx)>Math.abs(dy)*1.3){const id=session().ids[session().cursor];choose(id,dx>0?'keep':'delete',true)}};stage.addEventListener('pointerup',end);stage.addEventListener('pointercancel',()=>{start=null;document.getElementById('swipe-hint').style.opacity=0})}
-  document.addEventListener('click',event=>{const b=event.target.closest('[data-action]');if(!b||b.disabled)return;const {action,id,group,value,mode}=b.dataset;switch(action){
+  function about(){openDialog(`<div class="dialog-head"><h2>About this prototype</h2><button id="about-done" data-action="dialog-close">Done</button></div><div class="dialog-inner"><h3>Try the full sorting flow</h3><p>Filter photos, then swipe left to mark for removal or right to keep. Review before deleting. Your progress stays in this browser.</p><h3>You are using a demo library</h3><p>These are sample photos with simulated dates, places, media types, and groups. This preview does not access PhotoKit, detect real duplicates, or play Live Photos. See the project documentation for the iOS app's capabilities and test results.</p><div class="about-links"><a href="../docs/PRD.md" target="_blank" rel="noopener">Product requirements ↗</a><a href="../docs/ASSET_CREDITS.md" target="_blank" rel="noopener">Photo credits ↗</a></div><button id="reset-demo" class="danger text-button" data-action="reset">Reset demo data and choices</button></div>`)}
+  function bindSwipe(){
+    const target=document.getElementById('swipe-detail');
+    if(!target)return;
+    const photo=target.querySelector('.current'),heart=document.getElementById('swipe-protect');
+    const remove=document.querySelector('.mark-hint'),keep=document.querySelector('.keep-hint');
+    const reduceMotion=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let touch=null,dragged=false;
+    function reset(){
+      touch=null;
+      photo.style.transition='';
+      photo.style.transform='';
+      heart.style.opacity='';
+      heart.disabled=false;
+      keep.style.opacity=remove.style.opacity=0;
+    }
+    target.addEventListener('pointerdown',event=>{
+      if(!event.isPrimary||event.button!==0||touch)return;
+      const x=new DOMMatrixReadOnly(getComputedStyle(photo).transform).m41;
+      touch={id:event.pointerId,x:event.clientX,y:event.clientY,time:event.timeStamp,offset:x,width:target.clientWidth};
+      dragged=false;
+      target.setPointerCapture(event.pointerId);
+    });
+    target.addEventListener('pointermove',event=>{
+      if(touch?.id!==event.pointerId)return;
+      const dx=event.clientX-touch.x,dy=event.clientY-touch.y;
+      if(!dragged&&(Math.abs(dx)<6||Math.abs(dx)<Math.abs(dy)*1.3))return;
+      if(!dragged)heart.disabled=true;
+      dragged=true;
+      heart.style.opacity=Math.max(0,1-Math.abs(dx)/55);
+      photo.style.transition='none';
+      photo.style.transform=`translateX(${dx+touch.offset}px)`;
+      keep.style.opacity=Math.min(1,Math.max(0,dx/70));
+      remove.style.opacity=Math.min(1,Math.max(0,-dx/70));
+    });
+    target.addEventListener('pointerup',event=>{
+      if(touch?.id!==event.pointerId)return;
+      const dx=event.clientX-touch.x,dy=event.clientY-touch.y;
+      const distance=Math.abs(dx),speed=distance/Math.max(1,event.timeStamp-touch.time);
+      const threshold=Math.min(90,touch.width*.24);
+      const accept=distance>Math.abs(dy)*1.3&&(distance>threshold||(distance>32&&speed>.6));
+      if(!accept){dragged=dragged||Math.hypot(dx,dy)>8;reset();return}
+      dragged=true;
+      touch=null;
+      choose(target.dataset.id,dx>0?'keep':'delete');
+      const next=document.getElementById('swipe-detail');
+      // Keep confirmation and cancellation paths reversible. Persist before animating.
+      if(target===next){reset();return}
+      if(!next||reduceMotion)return;
+      photo.setAttribute('aria-hidden','true');
+      next.append(photo);
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(!photo.isConnected)return;
+        const duration=Math.max(70,Math.min(160,(next.clientWidth-distance)/Math.max(speed,1)));
+        photo.style.transition=`transform ${duration}ms ease-out, opacity ${duration}ms ease-out`;
+        photo.style.transform=`translateX(${Math.sign(dx)*105}%)`;
+        photo.style.opacity=0;
+        setTimeout(()=>photo.remove(),duration+40);
+      }));
+    });
+    const cancel=event=>{if(touch?.id===event.pointerId)reset()};
+    target.addEventListener('pointercancel',cancel);
+    target.addEventListener('lostpointercapture',cancel);
+    target.addEventListener('click',event=>{if(dragged&&event.detail){event.stopPropagation();dragged=false}});
+  }
+  document.addEventListener('click',event=>{const b=event.target.closest('[data-action]');if(!b||b.disabled)return;const {action,id,value}=b.dataset;
+    if(activeDissolve){if(action==='skip-dissolve')activeDissolve();return}
+    switch(action){
     case 'source-filters':sourceFilters();break;
-    case 'filter-option':{const field=b.dataset.field;if(!['cameras','albums','tags'].includes(field))break;const values=new Set(filterDraft[field]||[]);if(values.has(value))values.delete(value);else values.add(value);filterDraft[field]=[...values];sourceFilters(false);break;}
+    case 'filter-option':{const field=b.dataset.field;if(!['cameras','albums','tags'].includes(field))break;const values=new Set(filterDraft[field]||[]);
+      if(field==='albums'){
+        if(value==='unfiled'&&!values.has(value))values.clear();
+        if(value!=='unfiled')values.delete('unfiled');
+      }
+      if(values.has(value))values.delete(value);else values.add(value);filterDraft[field]=[...values];sourceFilters(false);break;}
     case 'filter-any':filterDraft[b.dataset.field]=[];sourceFilters(false);break;
     case 'filters-clear':filterDraft={...filterDraft,cameras:[],albums:[],tags:[],favorite:'any'};sourceFilters(false);break;
     case 'filters-apply':draft=JSON.parse(JSON.stringify(filterDraft));closeDialog();render();break;
@@ -262,20 +914,40 @@
     case 'source-toggle':if(setSourceTags([id],value,sourceTags(id).includes(value)))sourceEditor(id,b.dataset.protected==='true');break;
     case 'source-clear':if(setSourceTags([id],null))sourceEditor(id,b.dataset.protected==='true');break;
     case 'source-back':if(b.dataset.protected==='true')protectedPreview(id);else detail(id);break;
-    case 'protect':if(protectPhoto(id)&&dialog.open)closeDialog();break;
+    case 'protect':if(protectPhoto(id)){if(dialog.open)closeDialog();if(page==='revisit')goto('queue');}break;
     case 'unprotect':requestUnprotect(id);break;
     case 'protected-preview':protectedPreview(id);break;
     case 'settings':settings();break;
     case 'language':changeLanguage(b.dataset.language);break;
     case 'appearance':if(window.KachaAppearance.set(b.dataset.appearance)){dialog.querySelectorAll('[data-action=appearance]').forEach(el=>{const selected=el.dataset.appearance===window.KachaAppearance.choice;el.setAttribute('aria-pressed',String(selected));el.querySelector('span').textContent=selected?'✓':'';});}else toast('Could not save appearance. Please try again.');break;
     case 'toggle-offline':state.offlineDemo=!state.offlineDemo;save();render();if(dialog.open)closeDialog();if(isOnline())showStartupRecovery();break;
-    case 'queue-select':if(reviewSelection.has(id)){reviewSelection.delete(id);render();}else{reviewSelection.add(id);queueDecision(id,'delete');}break;
-    case 'queue-keep':reviewSelection.delete(id);queueDecision(id,'keep');break;
+    case 'queue-revisit':
+      if(state.queue[id]?.intent==='later'){revisitID=id;goto('revisit');}
+      break;
+    case 'queue-select':
+      if(state.queue[id]?.intent!=='delete')break;
+      if(reviewSelection.has(id))reviewSelection.delete(id);else reviewSelection.add(id);
+      render();break;
+    case 'queue-keep':
+      if(state.queue[id]?.intent==='delete'){reviewSelection.delete(id);queueDecision(id,'keep');}
+      break;
     case 'queue-delete':deleteQueue();break;
     case 'queue-fail':queueItems().filter(p=>reviewSelection.has(p.id)).forEach(p=>state.queue[p.id].reason='failed');save();render();toast('Not completed. Your choices are saved.');break;
-    case 'nav':goto(b.dataset.page);break;
-    case 'choose-mode':draftMode=mode;draft=defaultScope();showTime=false;showLocation=false;goto('scope');break;
-    case 'resume':goto('work');break;
+    case 'nav':
+      if(page==='info'){draft=scopeBeforeInfo||defaultScope();scopeBeforeInfo=null;}
+      if(b.dataset.page==='scope'&&['home','finish'].includes(page)){
+        draft={...defaultScope(),...session()?.scope};
+        showTime=false;showLocation=false;
+      }
+      goto(b.dataset.page);break;
+    case 'open-info':openPhotoInfo();break;
+    case 'info-field':infoField=b.dataset.field;render();break;
+    case 'info-toggle':togglePhotoInfo(b.dataset.field,value);break;
+    case 'info-clear':
+      draft=infoPlace({...draft,cameras:[]},null);
+      for(const {key} of INFO_FIELDS)delete draft[key];
+      render();break;
+    case 'info-apply':scopeBeforeInfo=null;goto('scope');break;
     case 'startup-review':closeDialog();goto('queue');break;
     case 'about':about();break;
     case 'toggle-date':showTime=!showTime;render();break;
@@ -288,28 +960,17 @@
     case 'place-preset':draft.location=false;draft.placeID=b.dataset.place;draft.placeQuery=DEMO_PLACES.find(p=>p.id===draft.placeID).title;draft.unknownPlace=false;render();break;
     case 'category':draft.category=b.dataset.category;render();break;
     case 'start':newTask();break;
-    case 'switch-mode':session().mode=mode;save();render();break;
-    case 'review':goto('review');break;
-    case 'decide':choose(id,value,true);break;
+    case 'finish':goto('finish');break;
+    case 'decide':choose(id,value);break;
     case 'undo':undo();break;
-    case 'toggle-select':choose(id,decision(id)==='delete'?null:'delete');break;
-    case 'select-all':if(pending().length===session().ids.length)chooseMany(session().ids,null);else confirmDialog('Select every photo in this scope?',`Add  ${session().ids.length}  demo photos to the removal list, including those marked to keep. You still need to confirm deletion on the review page.`,'Mark all for removal',()=>chooseMany(session().ids,'delete'));break;
-    case 'jump':session().cursor=session().ids.indexOf(id);save();render();break;
-    case 'review-later':session().cursor=session().ids.indexOf(later()[0].id);save();render();break;
-    case 'browse-again':session().cursor=0;save();render();break;
     case 'task-scope':openDialog(`<div class="dialog-inner"><h2>This session scope</h2><p>${categoryName(session().scope.category)}<br>${esc(scopeDescription(session().scope))}<br>${session().scope.unknownPlace?'Place unidentified':session().scope.placeQuery||session().scope.placeID?(session().scope.includeUnknown?'Include photos with unidentified places':'Only photos with identified places'):session().scope.location?(session().scope.includeUnknown?'Include photos without location':'Exclude photos without location'):'Include photos with and without location'}<br>The scope is fixed when the session starts. Only its selected photos are processed.</p><button id="scope-done" class="primary" data-action="dialog-close">Got it</button></div>`);break;
-    case 'live-info':openDialog('<div class="dialog-inner"><h2>Live Photo example</h2><p>This preview shows a still cover. In the iOS app, you can request Live Photo playback. If the original is in iCloud, save your choice and review it without waiting for playback to download.</p><button id="live-done" class="primary" data-action="dialog-close">Keep sorting</button></div>');break;
     case 'detail':detail(id);break;
-    case 'detail-decide':choose(id,value);if(modalState?.type!=='confirm')detail(id);break;
-    case 'compare':compare(group);break;
-    case 'group-decide':choose(id,value);if(modalState?.type!=='confirm')compare(group);break;
-    case 'keep-only':if(isProtected(id))break;snapshot();for(const p of groupMembers(group))session().decisions[p.id]=p.id===id?'keep':'delete';session().error=null;save();render();compare(group);break;
-    case 'group-keep-all':chooseMany(groupMembers(group).map(p=>p.id),'keep');compare(group);break;
-    case 'group-later':chooseMany(groupMembers(group).map(p=>p.id),'later');closeDialog();break;
-    case 'group-delete-all':confirmDialog('Mark the whole group?','No photo in this group will be kept. You must still confirm on the review page.','Mark the whole group',()=>chooseMany(groupMembers(group).map(p=>p.id),'delete'));break;
-    case 'remove-review':choose(id,'keep');toast('Removed from the removal list');break;
+    case 'preview-group':previewGroup(id);break;
+    case 'remove-review':
+      if(reviewItems().some(p=>p.id===id)&&queueDecision(id,'keep'))toast('Removed from the removal list');
+      break;
     case 'delete-demo':doDelete();break;
-    case 'simulate-failure':pending().forEach(p=>state.queue[p.id].reason='failed');session().error='demo_failure';save();render();break;
+    case 'simulate-failure':reviewItems().forEach(p=>state.queue[p.id].reason='failed');session().error='demo_failure';save();render();break;
     case 'resume-later':goto('home');toast('Progress saved. Pick up where you left off.');break;
     case 'dialog-close':closeDialog();break;
     case 'confirm':{const cb=modalState?.callback;closeDialog();if(cb)cb();break;}
@@ -321,14 +982,39 @@
   dialog.addEventListener('cancel',()=>{modalState=null});
   window.addEventListener('storage',e=>{if(e.key===KEY)toast('Another window updated your progress. Refresh to load the latest version.')});
   // Migrate legacy choices once; the independent queue survives new sessions.
-  if(!state.queue){state.queue={};syncReviewQueue();save();}
+  const legacyMode=session()&&session().mode!=='swipe';
+  if(legacyMode)session().mode='swipe';
+  if(!state.queue)save();
+  else if(legacyMode){
+    // Only migrate presentation. Existing queues and uncommitted comparison drafts are independent.
+    for(const id of session().ids){
+      const record=state.queue[id];
+      if(!record||decision(id))continue;
+      retainReviewChoice(session(),id,record.intent);
+      for(const entry of session().history){
+        if(entry?.decisions)retainReviewChoice(entry,id,record.intent);
+      }
+    }
+    save();
+  }
   window.addEventListener('online',()=>{render();if(page==='home')showStartupRecovery();});
   window.addEventListener('offline',()=>render());
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&page==='home')showStartupRecovery();});
-  try{const nav=JSON.parse(sessionStorage.getItem('kacha.navigation'));sessionStorage.removeItem('kacha.navigation');if(nav){page=nav.page;draft=nav.draft;draftMode=nav.draftMode;showTime=nav.showTime;showLocation=nav.showLocation;tagIDs=nav.tagIDs||[];tagSelection=new Set(nav.tagSelection||[]);}}catch(e){}
+  try{
+    const nav=JSON.parse(sessionStorage.getItem('kacha.navigation'));
+    sessionStorage.removeItem('kacha.navigation');
+    if(nav){
+      page=({work:'home',tools:'scope',review:'finish',finishHome:'finish'})[nav.page]||nav.page;
+      revisitID=nav.revisitID;
+      if(page==='revisit'&&state.queue?.[revisitID]?.intent!=='later')page='queue';
+      draft=nav.draft;showTime=nav.showTime;showLocation=nav.showLocation;
+      scopeBeforeInfo=nav.scopeBeforeInfo||null;infoField=nav.infoField||'place';
+      tagIDs=nav.tagIDs||[];tagSelection=new Set(nav.tagSelection||[]);
+    }
+  }catch(e){}
   enforceProtection();
   render();
   // Run only at document startup, never again when returning to the home page.
   if(page==='home')showStartupRecovery();
   // Read-only inspection surface for verification. User actions still flow through visible controls.
-  window.prototypeInspection={getState:()=>JSON.parse(JSON.stringify(state)),getPage:()=>page,getFilteredIDs:()=>filtered(draft).map(p=>p.id)};
+  window.prototypeInspection={getState:()=>JSON.parse(JSON.stringify(state)),getPage:()=>page,getFilteredIDs:()=>swipeCandidates(draft).map(p=>p.id)};

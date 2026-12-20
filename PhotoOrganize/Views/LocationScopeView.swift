@@ -1,5 +1,4 @@
 import SwiftUI
-import Observation
 
 struct LocationScopeView: View {
     @Binding var scope: PhotoScope
@@ -7,7 +6,7 @@ struct LocationScopeView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var draft: PhotoPlaceScope
-    @State private var preview = LocationScopePreviewModel()
+    @State private var preview = AsyncDerivedState<LocationPreviewSelection, LocationScopePreviewSummary>()
 
     init(scope: Binding<PhotoScope>) {
         _scope = scope
@@ -32,7 +31,7 @@ struct LocationScopeView: View {
             if isTinyLibrary {
                 return store.locationPreviewInput().summarize(baseScope: baseScope, draft: draft, hasFilter: hasFilter)
             }
-            return preview.summary
+            return preview.output
         }()
         let suggestions = summary?.suggestions ?? []
         NavigationStack {
@@ -134,13 +133,16 @@ struct LocationScopeView: View {
                     .font(.subheadline.weight(.semibold)).monospacedDigit()
                     .contentTransition(.numericText())
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
-                    .background(KachaFloatingBarBackground())
+                    .kachaDock()
                     .accessibilityIdentifier("location.count")
             }
         }
         .task(id: LocationPreviewRequest(selection: selection, revision: store.scopeRevision), priority: .utility) {
             guard !isTinyLibrary else { return }
-            await preview.update(input: store.locationPreviewInput(), selection: selection)
+            let input = store.locationPreviewInput()
+            await preview.update(query: selection) {
+                input.summarize(baseScope: selection.baseScope, draft: selection.draft, hasFilter: selection.hasFilter)
+            }
         }
         .onDisappear { store.stopPlaceReading() }
         .onChange(of: phase) { _, value in if value != .active { store.stopPlaceReading() } }
@@ -150,10 +152,11 @@ struct LocationScopeView: View {
     private func choice(_ title: String, count: Int?, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Text(title).foregroundStyle(.primary)
+                Text(title).foregroundStyle(KachaPalette.ink)
                 Spacer()
-                Text(count.map(String.init) ?? "—").foregroundStyle(KachaPalette.secondary)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(.primary)
+                Text(count.map(String.init) ?? "—").monospacedDigit().foregroundStyle(KachaPalette.secondary)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? KachaPalette.accent : KachaPalette.tertiary)
             }.frame(minHeight: 44)
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -187,25 +190,4 @@ private struct LocationPreviewSelection: Equatable, Sendable {
 private struct LocationPreviewRequest: Equatable {
     var selection: LocationPreviewSelection
     var revision: UInt64
-}
-
-@MainActor @Observable
-private final class LocationScopePreviewModel {
-    private(set) var selection: LocationPreviewSelection?
-    private(set) var summary: LocationScopePreviewSummary?
-
-    func update(input: LocationScopePreviewInput, selection: LocationPreviewSelection) async {
-        let priority: TaskPriority = self.selection == selection ? .utility : .userInitiated
-        let worker = Task.detached(priority: priority) {
-            input.summarize(baseScope: selection.baseScope, draft: selection.draft, hasFilter: selection.hasFilter)
-        }
-        let result = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        guard !Task.isCancelled, let result else { return }
-        if self.selection != selection { self.selection = selection }
-        if summary != result { summary = result }
-    }
 }

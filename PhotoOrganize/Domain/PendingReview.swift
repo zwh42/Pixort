@@ -35,14 +35,44 @@ struct PendingReview: Identifiable, Codable, Equatable, Sendable {
 /// Independent of the active session. Reading, connectivity changes and
 /// reconciliation can never turn a review-later intention into a deletion.
 struct PendingReviewQueue: Codable, Equatable, Sendable {
-    private(set) var records: [PendingReview] = []
+    private(set) var records: [PendingReview] = [] {
+        didSet { rebuildIndex() }
+    }
+    private var indexByID: [String: Int] = [:]
+
+    private enum CodingKeys: String, CodingKey { case records }
+
+    init(records: [PendingReview] = []) {
+        self.records = records
+        rebuildIndex()
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        records = try container.decodeIfPresent([PendingReview].self, forKey: .records) ?? []
+        rebuildIndex()
+    }
+
+    static func == (lhs: PendingReviewQueue, rhs: PendingReviewQueue) -> Bool {
+        lhs.records == rhs.records
+    }
+
+    private mutating func rebuildIndex() {
+        var map: [String: Int] = [:]
+        map.reserveCapacity(records.count)
+        for (i, record) in records.enumerated() where map[record.id] == nil {
+            map[record.id] = i
+        }
+        indexByID = map
+    }
 
     func items(for source: LibrarySource) -> [PendingReview] {
         records.filter { $0.source == source }.sorted { $0.createdAt < $1.createdAt }
     }
 
     func record(source: LibrarySource, id: String) -> PendingReview? {
-        records.first { $0.source == source && $0.photo.id == id }
+        guard let i = indexByID["\(source.rawValue):\(id)"] else { return nil }
+        return records[i]
     }
 
     mutating func apply(_ decision: PhotoDecision?, photo: PhotoItem, source: LibrarySource,
@@ -50,7 +80,7 @@ struct PendingReviewQueue: Codable, Equatable, Sendable {
         guard decision == .delete || decision == .later else {
             remove(source: source, ids: [photo.id]); return
         }
-        if let i = records.firstIndex(where: { $0.source == source && $0.photo.id == photo.id }) {
+        if let i = indexByID["\(source.rawValue):\(photo.id)"] {
             records[i].photo = photo
             if records[i].intent != decision {
                 records[i].intent = decision!
@@ -173,6 +203,9 @@ struct AppSnapshot: Codable, Sendable {
     /// When true, bulky rebuildable indexes live in the sibling binary plist sidecar.
     /// Legacy snapshots omit this flag and store all fields inline.
     var indexInSidecar: Bool? = nil
+    var corrections: SimilarityCorrections? = nil
+    var albumShortcuts: AlbumShortcuts? = nil
+    var savedRounds: [SavedRound]? = nil
 
     var launchSource: LibrarySource { .system }
 

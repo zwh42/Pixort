@@ -6,14 +6,18 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("kacha.appearance") private var appearanceRaw = AppAppearance.system.rawValue
     @State private var showingBackdropPicker = false
+
+    private var appearance: AppAppearance {
+        AppAppearance(rawValue: appearanceRaw) ?? .system
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Group {
-                    SettingsAnalysisSection()
-                    SettingsBackdropSection { showingBackdropPicker = true }
+                    SettingsBackdropSection(appearanceRaw: $appearanceRaw) { showingBackdropPicker = true }
                     Section(L("语言 / Language")) {
                         Picker(L("语言"), selection: Binding(get: { AppLanguage.shared.choice }, set: { AppLanguage.shared.choice = $0 })) {
                             Text(L("跟随系统 / System")).tag("system")
@@ -22,14 +26,17 @@ struct SettingsView: View {
                         }.pickerStyle(.inline).labelsHidden().accessibilityIdentifier("settings.language")
                     }
                     SettingsSourceSection()
+                    SettingsAnalysisSection()
                     SettingsAboutSection()
-                }.listRowBackground(KachaPalette.glassRow)
+                }
+                .listRowBackground(KachaPalette.glassRow)
+                .listRowSeparatorTint(KachaPalette.rule)
             }
             .kachaList()
             .navigationTitle(L("设置")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("完成")) { dismiss() } } }
         }
-        .preferredColorScheme(.light)
+        .preferredColorScheme(appearance.colorScheme)
         .sheet(isPresented: $showingBackdropPicker) {
             BackdropPhotoPicker(isPresented: $showingBackdropPicker, beginImport: store.beginCustomBackdropImport) { payload, importID in
                 Task {
@@ -51,10 +58,17 @@ struct SettingsView: View {
 
 private struct SettingsBackdropSection: View {
     @Environment(AppStore.self) private var store
+    @Binding var appearanceRaw: String
     let onPickBackdrop: () -> Void
 
     var body: some View {
         Section {
+            Picker(L("外观"), selection: $appearanceRaw) {
+                ForEach(AppAppearance.allCases, id: \.rawValue) { option in
+                    Text(option.title).tag(option.rawValue)
+                }
+            }
+            .accessibilityIdentifier("settings.appearance")
             Toggle(L("照片氛围背景"), isOn: Binding(
                 get: { store.photoBackdropEnabled },
                 set: { enabled in
@@ -88,7 +102,7 @@ private struct SettingsBackdropSection: View {
                 }
             }
         } header: { Text(L("背景外观")) }
-          footer: { Text(L("默认从相册已收藏的精选中随机挑选并叠加毛玻璃；无收藏或关闭时使用纯白毛玻璃。也可自选固定背景图（如壁纸），仅在本机显示。")) }
+          footer: { Text(L("用收藏照片的颜色做背景，也可以自己选一张。")) }
     }
 }
 
@@ -118,7 +132,7 @@ private struct SettingsAboutSection: View {
     var body: some View {
         Section(L("关于 Pixort")) {
             Text(L("图甄，留下喜欢的。"))
-                .font(KachaTypography.heading(size: 18, relativeTo: .headline, fallback: .headline))
+                .font(.headline)
             Text(L("照片留在本机，删除前由你确认。")).font(.subheadline).foregroundStyle(KachaPalette.secondary)
             Text(L("版本 %@", ReleaseConfiguration.version)).font(.footnote).foregroundStyle(KachaPalette.secondary)
             NavigationLink { PrivacyPolicyView() } label: { Text(L("隐私政策")) }
@@ -127,7 +141,9 @@ private struct SettingsAboutSection: View {
                 ScrollView {
                     Text(Localization.resourceBundle.url(forResource: "offline-place-data-notices", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "cn-atlas / CTAmap")
                         .font(.footnote).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding()
-                }.navigationTitle(L("离线地名库与许可"))
+                }
+                .background(KachaAmbientBackdrop())
+                .navigationTitle(L("离线地名库与许可"))
             } label: { Text(L("离线地名库与许可")) }
             .accessibilityIdentifier("settings.placeData")
             if let url = ReleaseConfiguration.webURL("supportURL") {
@@ -170,7 +186,6 @@ private struct BackdropPhotoPicker: UIViewControllerRepresentable {
         configuration.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = context.coordinator
-        picker.overrideUserInterfaceStyle = .light
         return picker
     }
 
@@ -224,6 +239,12 @@ private struct SettingsAnalysisSection: View {
 
     var body: some View {
         Section {
+            let ignored = store.corrections.count(store.source)
+            if ignored > 0 {
+                Button(L("恢复已忽略的相似组（%@）", String(ignored))) {
+                    store.correctSimilarity(nil, restore: true)
+                }.accessibilityIdentifier("settings.restoreSimilarity")
+            }
             Toggle(L("自动分析照片"), isOn: Binding(
                 get: { store.automaticAnalysisEnabled },
                 set: { store.setAutomaticAnalysisEnabled($0) }
@@ -231,6 +252,10 @@ private struct SettingsAnalysisSection: View {
             .disabled(store.deleting)
             .accessibilityIdentifier("settings.automaticAnalysis")
             if store.source == .system {
+                if store.energyLimited && store.automaticAnalysisEnabled {
+                    Label(L("低电量模式或设备较热，自动分析将在恢复后继续。"), systemImage: "leaf")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if store.analyzing {
                     LibraryAnalysisProgressView(accessibilityPrefix: "settings")
                     Button(L("暂停分析")) { store.stopAnalysis() }

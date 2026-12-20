@@ -1,0 +1,67 @@
+:root {
+  color-scheme: light dark;
+  --paper: #faf9f6;
+  --canvas: #eaece6;
+  --ink: #202d27;
+  --sub: #546359;
+  --rule: #d5dbd2;
+  --accent: #185940;
+  --soft: #e4efe6;
+  --on-accent: #fff;
+  --danger: #8c3430;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #19201c; --canvas: #101612; --ink: #edf3ec; --sub: #acbbb0;
+    --rule: #3b4940; --accent: #96d8af; --soft: #253c2e; --on-accent: #142e20; --danger: #ffb4a7;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; }
+main { max-width: 31rem; margin: 1.25rem auto; padding: 1.2rem 1.35rem 1.5rem; background: var(--paper); border-radius: 1.25rem; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; min-height: 44px; padding: .4rem .75rem; border-radius: .65rem; }
+button:focus-visible, [tabindex="-1"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+button:disabled { cursor: default; }
+nav, .single, .row { display: flex; align-items: center; justify-content: space-between; gap: .65rem; }
+nav { border-bottom: 1px solid var(--rule); padding-bottom: .4rem; }
+.plain { color: var(--accent); font-weight: 580; }
+nav .plain:first-child { margin-left: -.65rem; }
+nav .plain:last-child { margin-right: -.65rem; }
+header { padding: 1rem 0 .85rem; }
+p { margin: 0; }
+h1 { font: 600 clamp(1.6rem, 5vw, 2.1rem)/1.25 ui-serif, 'Songti SC', STSong, serif; margin: .18rem 0 .35rem; }
+h2 { font-size: 1.05rem; margin: .8rem 0 .4rem; }
+.eyebrow, small, .muted, #round-status { color: var(--sub); }
+.eyebrow, small { font-size: .83rem; }
+.stage { aspect-ratio: 16 / 10; position: relative; overflow: hidden; background: #181c19; border-radius: .9rem; }
+.stage img { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; }
+.image-control { position: absolute; bottom: .6rem; right: .6rem; min-width: 54px; font-size: .88rem; background: #16211bd9; color: white; border: 1px solid #ffffff64; }
+.strip { display: flex; gap: .55rem; padding: .8rem .2rem; overflow-x: auto; }
+.thumb { min-width: 60px; width: 4.55rem; aspect-ratio: 4 / 3; padding: 0; position: relative; border-radius: .44rem; overflow: hidden; background: #252a26; flex-shrink: 0; }
+.thumb img, .row img, .review-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb[aria-current="true"] { outline: 2px solid var(--ink); outline-offset: 2px; }
+.mark { position: absolute; right: .15rem; bottom: .15rem; background: #16513f; color: white; border: 1px solid white; border-radius: 99px; font-size: .78rem; font-weight: 700; line-height: 1.3; padding: 0 .26rem; }
+.single { border-top: 1px solid var(--rule); padding: .65rem 0; flex-wrap: wrap; }
+small { display: block; }
+.choice { color: var(--accent); border: 1px solid var(--accent); font-weight: 650; }
+.choice[aria-pressed="true"] { background: var(--soft); }
+footer { margin-top: .7rem; padding-top: .8rem; border-top: 1px solid var(--rule); text-align: center; }
+footer p { font-size: .9rem; color: var(--sub); margin-bottom: .55rem; }
+.primary { width: 100%; background: var(--accent); color: var(--on-accent); font-weight: 650; min-height: 48px; }
+.primary:disabled { color: var(--sub); background: var(--rule); }
+.primary + button { margin-top: .2rem; }
+.row { width: 100%; padding: .7rem 0; border-bottom: 1px solid var(--rule); text-align: left; border-radius: 0; }
+.row img { width: 4.5rem; height: 3.45rem; border-radius: .45rem; }
+.row span { flex: 1; }
+.review-photo { display: inline-grid; width: 6rem; height: 4.5rem; margin: .3rem .4rem .3rem 0; }
+.review-photo img { border-radius: .45rem; }
+.edit-group { color: var(--accent); display: block; }
+#finish.danger { background: var(--danger); color: var(--paper); }
+@media (max-width: 34rem) {
+  body { background: var(--paper); }
+  main { margin: 0 auto; padding: .65rem 1rem max(1.1rem, env(safe-area-inset-bottom)); border-radius: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button { transition: background-color .14s; }
+}

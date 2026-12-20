@@ -519,15 +519,24 @@ private actor BackgroundPolicyFixture: PhotoAnalyzing {
 
 @MainActor
 final class BackgroundAnalysisStoreTests: XCTestCase {
-    /// Read-only integration on the dedicated simulator's pre-existing library.
-    /// Does not request permission, create photos, touch normal saved state or download.
+    /// Exercise system expiration against pre-authorized samples in an isolated store.
     func testBackgroundEntrySuppressesCellularPromptAndExpirationCancelsAnalysis() async throws {
-        #if !targetEnvironment(simulator)
-        throw XCTSkip("Dedicated simulator integration only")
-        #else
         let auth = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        try XCTSkipUnless(auth == .authorized || auth == .limited, "Requires pre-granted simulator Photos access (status \(auth.rawValue), host \(Bundle.main.bundleIdentifier ?? "unknown"))")
+        try XCTSkipUnless(auth == .authorized || auth == .limited, "Requires pre-granted Photos access")
+        #if targetEnvironment(simulator)
         try XCTSkipUnless(PHAsset.fetchAssets(with: .image, options: nil).count > 0, "Requires existing simulator samples")
+        #else
+        let env = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(Bundle.main.bundleIdentifier == "com.photoorganize.prototype.devicetests" &&
+                          env["PIXORT_REAL_LOCAL_VALIDATION"] == "1" && env["PIXORT_DEMO_FIXTURES"] == "1",
+                          "Run in the isolated physical test app with its owned PhotoKit scope")
+        let encoded = try XCTUnwrap(env["PIXORT_DEVICE_LIBRARY_FIXTURE_IDS"])
+        let ids = try JSONDecoder().decode([String].self, from: Data(encoded.utf8))
+        guard ids.count == 6, PhotoLibraryService().accessibleIDs(ids).count == 6 else {
+            XCTFail("Six accessible fixtures are required before the background refresh")
+            return
+        }
+        #endif
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let started = expectation(description: "System background entry reached analyzer")
@@ -553,7 +562,6 @@ final class BackgroundAnalysisStoreTests: XCTestCase {
         restored.photos = store.photos
         restored.reconcileAnalysis()
         XCTAssertFalse(restored.hasAnalyzed)
-        #endif
     }
 
     func testLocalAvailabilityExpiresWithoutDiscardingDurableContentDigest() throws {

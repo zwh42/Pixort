@@ -45,7 +45,8 @@ struct PhotoAnalysisSnapshot: Codable, Equatable, Sendable {
     }
 
     func matches(_ photos: [PhotoItem]) -> Bool {
-        signature == Self.signature(for: photos)
+        // A protection change can invalidate the snapshot without rehashing the entire library.
+        totalCount == photos.count && signature == Self.signature(for: photos)
     }
 
     /// Album membership, locations and UI metadata can refresh while a scan is
@@ -56,10 +57,10 @@ struct PhotoAnalysisSnapshot: Codable, Equatable, Sendable {
         return current.allSatisfy { inputs[$0.id] == Input(photo: $0) }
     }
 
-    static func signature(for photos: [PhotoItem]) -> String {
+    static func signature(for photos: [PhotoItem], assetOnly: Bool = false) -> String {
         // Bump this version when feature extraction, thresholds or grouping change.
         var digest = SHA256()
-        digest.update(data: Data("photo-analysis-v1-vision2-0.32-2h-30".utf8))
+        digest.update(data: Data((assetOnly ? "photo-analysis-v1-vision2-0.32-2h-30" : "photo-analysis-v2-vision2-burst1").utf8))
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         for photo in photos.sorted(by: { $0.id < $1.id }) {

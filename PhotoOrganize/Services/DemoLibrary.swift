@@ -63,13 +63,30 @@ enum DemoLibrary {
                 ])
             }
             switch i {
-            case 0...4: items[i].camera = CameraMetadata(status: .identified, make: "Apple", model: "iPhone 17 Pro")
-            case 5...7: items[i].camera = CameraMetadata(status: .identified, make: "Sony", model: "ILCE-7M4")
-            case 8: items[i].camera = CameraMetadata(status: .identified, make: "Apple", model: "iPhone 13")
-            case 9...10: items[i].camera = CameraMetadata(status: .noMetadata)
+            case 0...4:
+                items[i].pixelWidth = 5712
+                items[i].pixelHeight = 4284
+                items[i].camera = CameraMetadata(status: .identified, make: "Apple", model: "iPhone 17 Pro",
+                    details: CameraDetails(format: "HEIC", lens: "iPhone 17 Pro 6.765mm f/1.78",
+                                           focalLength35mm: i < 2 ? 24 : 48, iso: i < 2 ? 80 : 250))
+            case 5...7:
+                items[i].pixelWidth = 7008
+                items[i].pixelHeight = 4672
+                items[i].camera = CameraMetadata(status: .identified, make: "Sony", model: "ILCE-7M4",
+                    details: CameraDetails(format: "JPEG", lens: "FE 24-70mm F2.8 GM",
+                                           focalLength35mm: i < 7 ? 35 : 70, iso: i < 7 ? 100 : 1600))
+            case 8:
+                items[i].pixelWidth = 3024
+                items[i].pixelHeight = 4032
+                items[i].camera = CameraMetadata(status: .identified, make: "Apple", model: "iPhone 13",
+                    details: CameraDetails(format: "HEIC", lens: "iPhone 13 5.1mm f/1.6", focalLength35mm: 26, iso: 400))
+            case 9...10:
+                items[i].pixelWidth = 1179
+                items[i].pixelHeight = 2556
+                items[i].camera = CameraMetadata(status: .noMetadata, details: CameraDetails(format: "PNG"))
             default: break
             }
-            items[i].albums = [PhotoAlbum(id: i < 8 ? "demo-travel" : "demo-saved", name: i < 8 ? "旅行样例" : "保存样例")]
+            items[i].albums = items[i].isScreenshot ? [] : [PhotoAlbum(id: i < 8 ? "demo-travel" : "demo-saved", name: i < 8 ? "旅行样例" : "保存样例")]
         }
         items[2].burstID = "demo-burst"
         items[3].burstID = "demo-burst"

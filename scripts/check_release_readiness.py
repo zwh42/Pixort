@@ -32,11 +32,11 @@ for locale in ('en-US', 'zh-Hans'):
     for shot in shots:
         dimensions = struct.unpack('>II', shot.read_bytes()[16:24])
         if dimensions != (1320, 2868): issues.append(f'{shot.name}: unexpected screenshot dimensions {dimensions}')
-icon = resource / 'Assets.xcassets/AppIcon.appiconset/AppIcon.png'
-raw = icon.read_bytes()
-w, h, depth, color = struct.unpack('>IIBB', raw[16:26])
-if (w, h) != (1024, 1024) or color in (4, 6) or b'tRNS' in raw:
-    issues.append('App icon must be 1024 × 1024 and opaque.')
+icon = resource / 'AppIcon.icon'
+icon_document = json.loads((icon / 'icon.json').read_text())
+layers = [layer['image-name'] for group in icon_document['groups'] for layer in group['layers']]
+if not layers or any(not (icon / 'Assets' / name).is_file() for name in layers):
+    issues.append('The Icon Composer document must include its artwork layers.')
 for locale in ('en', 'zh-Hans'):
     if not (resource / f'{locale}.lproj/PrivacyPolicy.txt').exists(): issues.append('Missing bundled privacy policy: ' + locale)
 for key in ('operatorName', 'supportEmail', 'supportURL', 'privacyPolicyURL'):

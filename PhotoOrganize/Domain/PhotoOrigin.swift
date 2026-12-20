@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 struct PhotoAlbum: Identifiable, Codable, Hashable, Sendable {
     var id: String
@@ -29,11 +30,45 @@ enum SourceTag: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Presence means the original was inspected, even if it has no EXIF tags.
+struct CameraDetails: Codable, Hashable, Sendable {
+    var format: String?
+    var lens: String?
+    var focalLength35mm: Int?
+    var iso: Int?
+
+    static func read(type: UTType?, properties: [String: Any]) -> CameraDetails {
+        let exif = properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        let aux = properties[kCGImagePropertyExifAuxDictionary as String] as? [String: Any]
+        let lens = CameraMetadata.clean(exif?[kCGImagePropertyExifLensModel as String])
+            ?? CameraMetadata.clean(aux?[kCGImagePropertyExifAuxLensModel as String])
+        // A physical focal length cannot stand in for a 35 mm equivalent.
+        let focal = positiveInteger(exif?[kCGImagePropertyExifFocalLenIn35mmFilm as String], max: Int(UInt16.max))
+        let ratings = exif?[kCGImagePropertyExifISOSpeedRatings as String]
+        // 65535 in the legacy SHORT field means that the value may be higher.
+        let iso = positiveInteger(exif?[kCGImagePropertyExifISOSpeed as String], max: Int(UInt32.max))
+            ?? positiveInteger((ratings as? [Any])?.first ?? ratings, max: Int(UInt16.max) - 1)
+        let format: String? = switch type {
+        case .jpeg: "JPEG"
+        case .tiff: "TIFF"
+        default: type?.preferredFilenameExtension?.uppercased()
+        }
+        return CameraDetails(format: format, lens: lens, focalLength35mm: focal, iso: iso)
+    }
+
+    private static func positiveInteger(_ value: Any?, max: Int) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let result = Int(exactly: number), (1...max).contains(result) else { return nil }
+        return result
+    }
+}
+
 struct CameraMetadata: Codable, Hashable, Sendable {
     enum Status: String, Codable, Sendable { case identified, noMetadata, needsResource, failed, unsupported }
     var status: Status
     var make: String?
     var model: String?
+    var details: CameraDetails?
     static let unknownKey = "status:noMetadata"
     static let unreadKey = "status:unread"
     var key: String {
@@ -56,6 +91,7 @@ struct CameraMetadata: Codable, Hashable, Sendable {
         return make + " " + model
     }
     var isComplete: Bool { [.identified, .noMetadata, .unsupported].contains(status) }
+    var needsDetailsRead: Bool { status != .unsupported && details == nil }
     static func clean(_ value: Any?) -> String? {
         guard let string = value as? String else { return nil }
         let result = string.components(separatedBy: .controlCharacters).joined()
@@ -71,7 +107,9 @@ struct CameraMetadata: Codable, Hashable, Sendable {
         let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
         let make = clean(tiff?[kCGImagePropertyTIFFMake as String])
         let model = clean(tiff?[kCGImagePropertyTIFFModel as String])
-        return CameraMetadata(status: model == nil ? .noMetadata : .identified, make: make, model: model)
+        let type = CGImageSourceGetType(image).flatMap { UTType($0 as String) }
+        return CameraMetadata(status: model == nil ? .noMetadata : .identified, make: make, model: model,
+                              details: CameraDetails.read(type: type, properties: properties))
     }
 }
 
@@ -80,9 +118,11 @@ struct PhotoOriginIndex: Codable, Sendable {
         var metadata: CameraMetadata
         var modifiedAt: Date?
         var version = 1
+        var lastFailure: Date?
     }
     var cameras: [String: CameraRecord] = [:]
     var labels: [String: Set<SourceTag>] = [:]
+    var peopleMarks: [String: [PersonMark]]?
     static func key(_ id: String, source: LibrarySource) -> String { source.rawValue + ":" + id }
     func camera(for photo: PhotoItem, source: LibrarySource) -> CameraMetadata? {
         guard let record = cameras[Self.key(photo.id, source: source)], record.version == 1,
@@ -92,16 +132,56 @@ struct PhotoOriginIndex: Codable, Sendable {
     func applying(to photo: PhotoItem, source: LibrarySource) -> PhotoItem {
         var result = photo
         result.camera = camera(for: photo, source: source) ?? photo.camera
+        if let marks = peopleMarks?[Self.key(photo.id, source: source)] {
+            result.personNames = Set(marks.map(\.name))
+        }
         result.sourceTags = labels[Self.key(photo.id, source: source)] ?? []
         return result
     }
     mutating func record(_ metadata: CameraMetadata, for photo: PhotoItem, source: LibrarySource) {
-        cameras[Self.key(photo.id, source: source)] = CameraRecord(metadata: metadata, modifiedAt: photo.modifiedAt)
+        var record = CameraRecord(metadata: metadata, modifiedAt: photo.modifiedAt)
+        if !metadata.isComplete {
+            record.lastFailure = Date()
+            // A failed upgrade of a model-only cache entry must not erase the model.
+            if let previous = camera(for: photo, source: source), previous.isComplete { record.metadata = previous }
+        }
+        cameras[Self.key(photo.id, source: source)] = record
+    }
+
+    /// Takes enriched, scoped photos. Rotate retries by the last failed attempt
+    /// so unavailable originals cannot monopolize subsequent batches.
+    func pendingCameraReads(in photos: [PhotoItem], source: LibrarySource, limit: Int = 200) -> [PhotoItem] {
+        guard limit > 0 else { return [] }
+        var local: [PhotoItem] = [], unknown: [PhotoItem] = [], remote: [PhotoItem] = []
+        var retries: [(index: Int, lastFailure: Date)] = []
+        for (index, photo) in photos.enumerated() where !photo.isVideo && photo.camera?.needsDetailsRead != false {
+            if Task.isCancelled { return [] }
+            if let record = cameras[Self.key(photo.id, source: source)], record.modifiedAt == photo.modifiedAt,
+               let failure = record.lastFailure {
+                retries.append((index, failure))
+            } else if photo.camera?.isComplete == false {
+                retries.append((index, .distantPast))
+            } else {
+                switch photo.isOriginalAvailableLocally {
+                case true: local.append(photo)
+                case false: if remote.count < limit { remote.append(photo) }
+                case nil: if unknown.count < limit { unknown.append(photo) }
+                }
+                if local.count == limit { return local }
+            }
+        }
+        var result = Array((local + unknown + remote).prefix(limit))
+        if result.count < limit {
+            retries.sort { $0.lastFailure < $1.lastFailure }
+            result.append(contentsOf: retries.prefix(limit - result.count).map { photos[$0.index] })
+        }
+        return result
     }
     mutating func setTags(_ tags: Set<SourceTag>, id: String, source: LibrarySource) {
         labels[Self.key(id, source: source)] = tags.isEmpty ? nil : tags
     }
     mutating func resetDemo() {
+        removePerson(nil, source: .demo)
         labels = labels.filter { !$0.key.hasPrefix("demo:") }
         cameras = cameras.filter { !$0.key.hasPrefix("demo:") }
     }
@@ -111,7 +191,8 @@ extension PhotoScope {
     var filterSummary: String {
         var parts: [String] = []
         if let cameraKeys, !cameraKeys.isEmpty { parts.append(L("设备 %@", String(cameraKeys.count))) }
-        if let albumIDs, !albumIDs.isEmpty { parts.append(L("相册 %@", String(albumIDs.count))) }
+        if unfiledOnly == true { parts.append(L("未归入相册")) }
+        else if let albumIDs, !albumIDs.isEmpty { parts.append(L("相册 %@", String(albumIDs.count))) }
         if let favoriteFilter, favoriteFilter != .any { parts.append(favoriteFilter.title) }
         if let sourceTags, !sourceTags.isEmpty { parts.append(sourceTags.map(\.title).sorted().joined(separator: "/")) }
         return parts.isEmpty ? L("不限") : parts.joined(separator: " · ")
@@ -135,16 +216,14 @@ struct SourceFiltersPreviewInput: Sendable {
     var contentIndex: PhotoContentIndex
 
     func summarize(draft: PhotoScope, calendar: Calendar = .current) -> SourceFiltersPreviewSummary? {
-        let excluded = protection.ids(for: source)
-        var items: [PhotoItem] = []
-        items.reserveCapacity(photos.count)
+        let catalog = PhotoCatalog(
+            photos: photos, source: source, protection: protection,
+            origins: origins, places: places, contentIndex: contentIndex
+        )
+        guard let items = catalog.activePhotos(checkCancellation: true) else { return nil }
         var cameraLookup: [String: String] = [:]
         var albumLookup: [String: PhotoAlbum] = [:]
-        for photo in photos where !excluded.contains(photo.id) {
-            guard !Task.isCancelled else { return nil }
-            var item = places.applying(to: origins.applying(to: photo, source: source), source: source)
-            if source == .system { item = contentIndex.applying(to: item) }
-            items.append(item)
+        for item in items {
             if let camera = item.camera, camera.status == .identified {
                 cameraLookup[camera.key] = camera.title
             }
@@ -166,21 +245,16 @@ struct SourceFiltersPreviewInput: Sendable {
         let albums = albumLookup.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 
         var common = draft
-        common.cameraKeys = nil; common.albumIDs = nil; common.sourceTags = nil
+        common.cameraKeys = nil; common.albumIDs = nil; common.unfiledOnly = nil; common.sourceTags = nil
         if common.category.isGroup { common.category = .all }
         let base = items.filter { common.contains($0, groups: [], calendar: calendar) }
         guard !Task.isCancelled else { return nil }
 
         let selectedCameras = draft.cameraKeys.flatMap { $0.isEmpty ? nil : $0 }
-        let selectedAlbums = draft.albumIDs.flatMap { $0.isEmpty ? nil : $0 }
         let selectedTags = draft.sourceTags.flatMap { $0.isEmpty ? nil : $0 }
         func matchesCamera(_ item: PhotoItem) -> Bool {
             guard let selectedCameras else { return true }
             return selectedCameras.contains(item.camera?.key ?? CameraMetadata.unreadKey)
-        }
-        func matchesAlbum(_ item: PhotoItem) -> Bool {
-            guard let selectedAlbums else { return true }
-            return item.albums?.contains(where: { selectedAlbums.contains($0.id) }) == true
         }
         func matchesTag(_ item: PhotoItem) -> Bool {
             guard let selectedTags else { return true }
@@ -191,17 +265,19 @@ struct SourceFiltersPreviewInput: Sendable {
         var albumCounts: [String: Int] = [:]
         var tagCounts: [SourceTag: Int] = [:]
         var matchingCount = 0
+        var unfiledCount = 0
 
         if !draft.category.isGroup {
             for item in base {
                 let cOK = matchesCamera(item)
-                let aOK = matchesAlbum(item)
+                let aOK = draft.matchesAlbum(item)
                 let tOK = matchesTag(item)
                 if cOK && aOK && tOK { matchingCount += 1 }
                 if aOK && tOK {
                     cameraCounts[item.camera?.key ?? CameraMetadata.unreadKey, default: 0] += 1
                 }
-                if cOK && tOK, let itemAlbums = item.albums, !itemAlbums.isEmpty {
+                if cOK && tOK, let itemAlbums = item.albums {
+                    if itemAlbums.isEmpty { unfiledCount += 1 }
                     var seen = Set<String>()
                     for album in itemAlbums where seen.insert(album.id).inserted {
                         albumCounts[album.id, default: 0] += 1
@@ -216,6 +292,7 @@ struct SourceFiltersPreviewInput: Sendable {
             let baseByID = Dictionary(base.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
             var matchedAll = Set<String>()
             var matchedByCamera: [String: Set<String>] = [:]
+            var matchedUnfiled = Set<String>()
             var matchedByAlbum: [String: Set<String>] = [:]
             var matchedByTag: [SourceTag: Set<String>] = [:]
             for group in groups where group.kind == kind {
@@ -228,17 +305,19 @@ struct SourceFiltersPreviewInput: Sendable {
                 guard members.count >= 2 else { continue }
                 var allIDs: [String] = []
                 var byCamera: [String: [String]] = [:]
+                var unfiled: [String] = []
                 var byAlbum: [String: [String]] = [:]
                 var byTag: [SourceTag: [String]] = [:]
                 for item in members {
                     let cOK = matchesCamera(item)
-                    let aOK = matchesAlbum(item)
+                    let aOK = draft.matchesAlbum(item)
                     let tOK = matchesTag(item)
                     if cOK && aOK && tOK { allIDs.append(item.id) }
                     if aOK && tOK {
                         byCamera[item.camera?.key ?? CameraMetadata.unreadKey, default: []].append(item.id)
                     }
-                    if cOK && tOK, let itemAlbums = item.albums, !itemAlbums.isEmpty {
+                    if cOK && tOK, let itemAlbums = item.albums {
+                        if itemAlbums.isEmpty { unfiled.append(item.id) }
                         var seen = Set<String>()
                         for album in itemAlbums where seen.insert(album.id).inserted {
                             byAlbum[album.id, default: []].append(item.id)
@@ -248,11 +327,13 @@ struct SourceFiltersPreviewInput: Sendable {
                         for tag in tags { byTag[tag, default: []].append(item.id) }
                     }
                 }
+                if unfiled.count >= 2 { matchedUnfiled.formUnion(unfiled) }
                 if allIDs.count >= 2 { matchedAll.formUnion(allIDs) }
                 for (key, ids) in byCamera where ids.count >= 2 { matchedByCamera[key, default: []].formUnion(ids) }
                 for (id, ids) in byAlbum where ids.count >= 2 { matchedByAlbum[id, default: []].formUnion(ids) }
                 for (tag, ids) in byTag where ids.count >= 2 { matchedByTag[tag, default: []].formUnion(ids) }
             }
+            unfiledCount = matchedUnfiled.count
             matchingCount = matchedAll.count
             cameraCounts = matchedByCamera.mapValues(\.count)
             albumCounts = matchedByAlbum.mapValues(\.count)
@@ -264,6 +345,7 @@ struct SourceFiltersPreviewInput: Sendable {
             albums: albums,
             cameraCounts: cameraCounts,
             albumCounts: albumCounts,
+            unfiledCount: unfiledCount,
             tagCounts: tagCounts,
             matchingCount: matchingCount
         )
@@ -275,6 +357,7 @@ struct SourceFiltersPreviewSummary: Equatable, Sendable {
     var albums: [PhotoAlbum] = []
     var cameraCounts: [String: Int] = [:]
     var albumCounts: [String: Int] = [:]
+    var unfiledCount = 0
     var tagCounts: [SourceTag: Int] = [:]
     var matchingCount = 0
 }

@@ -1,8 +1,27 @@
 import Foundation
 import Photos
+import UniformTypeIdentifiers
 import UIKit
 import AVFoundation
 import os
+
+/// Keep only the upcoming cards warm. PhotoKit treats a different target size
+/// as a different request, so stop the old rendition before starting the new one.
+struct PhotoPreheatWindow<Asset> {
+    private var assets: [String: Asset] = [:]
+    private var size: CGSize = .zero
+
+    mutating func replace(with next: [String: Asset], targetSize: CGSize)
+        -> (stopping: [Asset], previousSize: CGSize, starting: [Asset]) {
+        let resized = size != targetSize
+        let stopping = assets.compactMap { id, asset in resized || next[id] == nil ? asset : nil }
+        let starting = next.compactMap { id, asset in resized || assets[id] == nil ? asset : nil }
+        let previousSize = size
+        assets = next
+        size = targetSize
+        return (stopping, previousSize, starting)
+    }
+}
 
 /// Reads only visible assets. Display requests prefer a locally rendered, sharp
 /// image; iCloud access is always controlled by the caller.
@@ -10,6 +29,9 @@ final class PhotoLibraryService: @unchecked Sendable {
     private let imageManager = PHCachingImageManager()
     private let assetCache = OSAllocatedUnfairLock(initialState: [String: PHAsset]())
     private let cacheRevision = OSAllocatedUnfairLock(initialState: UUID?.none)
+    // Keep start, stop and reset calls ordered without doing PhotoKit work on the main actor.
+    private let preheatQueue = DispatchQueue(label: "com.photoorganize.preview-preheat", qos: .userInitiated)
+    private var preheatWindow = PhotoPreheatWindow<PHAsset>() // only accessed on preheatQueue
     private let displayCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.totalCostLimit = 64 * 1024 * 1024
@@ -31,27 +53,45 @@ final class PhotoLibraryService: @unchecked Sendable {
         let changed = cacheRevision.withLock { current -> Bool in
             guard current != revision else { return false }
             current = revision
+            preheatQueue.async { [self] in
+                preheatWindow = PhotoPreheatWindow()
+                imageManager.stopCachingImagesForAllAssets()
+            }
             return true
         }
-        if changed {
-            displayCache.removeAllObjects()
-            imageManager.stopCachingImagesForAllAssets()
-        }
+        if changed { displayCache.removeAllObjects() }
     }
 
     func preheat(ids: [String], targetSize: CGSize) {
-        guard canReadLibrary, !ids.isEmpty,
-              targetSize.width.isFinite, targetSize.height.isFinite,
+        guard targetSize.width.isFinite, targetSize.height.isFinite,
               targetSize.width > 0, targetSize.height > 0 else { return }
-        let assets: [PHAsset] = assetCache.withLock { cache in
-            ids.compactMap { cache[$0] }
+        preheatQueue.async { [self] in
+            var next: [String: PHAsset] = [:]
+            if !ids.isEmpty, canReadLibrary {
+                next = assetCache.withLock { cache in
+                    ids.reduce(into: [:]) { assets, id in assets[id] = cache[id] }
+                }
+            }
+            let delta = preheatWindow.replace(with: next, targetSize: targetSize)
+            guard !delta.stopping.isEmpty || !delta.starting.isEmpty else { return }
+            let options = Self.displayOptions(allowNetwork: false)
+            if !delta.stopping.isEmpty {
+                imageManager.stopCachingImages(for: delta.stopping, targetSize: delta.previousSize,
+                                               contentMode: .aspectFit, options: options)
+            }
+            if !delta.starting.isEmpty {
+                imageManager.startCachingImages(for: delta.starting, targetSize: targetSize,
+                                                contentMode: .aspectFit, options: options)
+            }
         }
-        guard !assets.isEmpty else { return }
+    }
+
+    private static func displayOptions(allowNetwork: Bool) -> PHImageRequestOptions {
         let options = PHImageRequestOptions()
-        options.isNetworkAccessAllowed = false
+        options.isNetworkAccessAllowed = allowNetwork
         options.deliveryMode = .opportunistic
         options.resizeMode = .fast
-        imageManager.startCachingImages(for: assets, targetSize: targetSize, contentMode: .aspectFit, options: options)
+        return options
     }
 
     func canAccess(_ id: String) -> Bool {
@@ -155,13 +195,14 @@ final class PhotoLibraryService: @unchecked Sendable {
             ))
         }
         if !Task.isCancelled {
-            assetCache.withLock { $0 = fetchedAssets }
+            assetCache.withLock { [fetchedAssets] in $0 = fetchedAssets }
         }
         // Make sorting available before album membership and offline geography
         // indexing finish. These passes can be expensive in a large library.
         if !Task.isCancelled { await onInitialLoad?(items) }
         let visible = Set(items.map(\.id))
         var memberships: [String: [PhotoAlbum]] = [:]
+        let canSeeAlbums = authorization == .authorized
         let albums = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
         albums.enumerateObjects { album, _, stop in
             if Task.isCancelled { stop.pointee = true; return }
@@ -172,7 +213,9 @@ final class PhotoLibraryService: @unchecked Sendable {
                 if visible.contains(asset.localIdentifier) { memberships[asset.localIdentifier, default: []].append(ref) }
             }
         }
-        for i in items.indices { items[i].albums = memberships[items[i].id] ?? [] }
+        // Limited access can hide albums. Absence of a visible membership then proves nothing.
+        let emptyMembership: [PhotoAlbum]? = canSeeAlbums && authorization == .authorized ? [] : nil
+        for i in items.indices { items[i].albums = memberships[items[i].id] ?? emptyMembership }
         if !Task.isCancelled, let offline = OfflinePlaceLookup.shared { items = offline.applying(to: items) }
         // PHAsset metadata does not establish whether a full resource is local.
         // In particular, do not label every unloaded thumbnail as cloud-only.
@@ -218,11 +261,7 @@ final class PhotoLibraryService: @unchecked Sendable {
         if let cached = displayCache.object(forKey: key) { return cached }
         guard let asset = cachedAsset(for: id) else { return nil }
 
-        let options = PHImageRequestOptions()
-        options.isSynchronous = false
-        options.isNetworkAccessAllowed = allowNetwork
-        options.deliveryMode = .opportunistic
-        options.resizeMode = .fast
+        let options = Self.displayOptions(allowNetwork: allowNetwork)
         let request = PhotoResourceRequest<UIImage>(manager: imageManager)
         // PhotoKit normally sends a terminal callback even for cloud-only assets.
         // Keep the remembered thumbnail as a bounded fallback if it does not.
@@ -303,6 +342,87 @@ final class PhotoLibraryService: @unchecked Sendable {
 
     /// Never called while loading, restoring a session, or fetching a preview.
     /// PhotoKit handles its own user confirmation and iCloud synchronization.
+    func writableAlbums() async -> [PhotoAlbum] {
+        guard canReadLibrary else { return [] }
+        var result: [PhotoAlbum] = []
+        PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
+            .enumerateObjects { collection, _, stop in
+                if Task.isCancelled { stop.pointee = true; return }
+                if collection.canPerform(.addContent) {
+                    result.append(PhotoAlbum(id: collection.localIdentifier, name: collection.localizedTitle ?? L("未命名相册")))
+                }
+            }
+        return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Inspect resource descriptors only. A paired RAW and JPEG remain one asset.
+    func resourceFormats(_ id: String) async -> String? {
+        guard canReadLibrary, !Task.isCancelled, let asset = Self.fetchAssets([id]).firstObject else { return nil }
+        let labels = PHAssetResource.assetResources(for: asset).compactMap { resource -> String? in
+            guard [.photo, .alternatePhoto, .video].contains(resource.type) else { return nil }
+            let type = resource.contentType
+            if type.conforms(to: .rawImage) { return "RAW" }
+            if type == .jpeg { return "JPEG" }
+            return type.preferredFilenameExtension?.uppercased()
+        }
+        return labels.isEmpty ? nil : Set(labels).sorted().joined(separator: " + ")
+    }
+
+    func file(_ ids: [String], in target: PhotoAlbum?, newName: String = "") async throws -> AlbumReceipt {
+        try validateWriteAuthorization()
+        let assets = Self.fetchAssets(ids)
+        guard assets.count == ids.count, assets.count > 0 else { throw PhotoLibraryServiceError.inaccessibleAssets(ids.count) }
+        try Task.checkCancellation()
+        if let target {
+            guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [target.id], options: nil).firstObject,
+                  album.assetCollectionSubtype == .albumRegular, album.canPerform(.addContent) else {
+                throw PhotoLibraryServiceError.inaccessibleAssets(ids.count)
+            }
+            var additions = [PHAsset]()
+            assets.enumerateObjects { asset, _, _ in
+                if !PHAssetCollection.fetchAssetCollectionsContaining(asset, with: .album, options: nil).contains(album) {
+                    additions.append(asset)
+                }
+            }
+            let items = additions
+            if !items.isEmpty {
+                try Task.checkCancellation()
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetCollectionChangeRequest(for: album)?.addAssets(items as NSArray)
+                }
+                guard items.allSatisfy({ PHAssetCollection.fetchAssetCollectionsContaining($0, with: .album, options: nil).contains(album) })
+                else { throw PhotoLibraryServiceError.failed(nil) }
+            }
+            return AlbumReceipt(album: target, ids: items.map(\.localIdentifier), source: .system)
+        }
+        guard !newName.isEmpty else { throw PhotoLibraryServiceError.failed(nil) }
+        let created = OSAllocatedUnfairLock(initialState: String?.none)
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: newName)
+            request.addAssets(assets)
+            created.withLock { $0 = request.placeholderForCreatedAssetCollection.localIdentifier }
+        }
+        guard let id = created.withLock({ $0 }) else { throw PhotoLibraryServiceError.failed(nil) }
+        return AlbumReceipt(album: PhotoAlbum(id: id, name: newName), ids: ids, source: .system)
+    }
+
+    func undoFiling(_ receipt: AlbumReceipt) async throws {
+        try validateWriteAuthorization()
+        guard receipt.source == .system,
+              let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [receipt.album.id], options: nil).firstObject,
+              album.assetCollectionSubtype == .albumRegular, album.canPerform(.removeContent) else {
+            throw PhotoLibraryServiceError.failed(nil)
+        }
+        let assets = Self.fetchAssets(receipt.ids)
+        guard assets.count == receipt.ids.count else { throw PhotoLibraryServiceError.inaccessibleAssets(receipt.ids.count) }
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetCollectionChangeRequest(for: album)?.removeAssets(assets)
+        }
+        guard !assets.objects(at: IndexSet(integersIn: 0..<assets.count)).contains(where: {
+            PHAssetCollection.fetchAssetCollectionsContaining($0, with: .album, options: nil).contains(album)
+        }) else { throw PhotoLibraryServiceError.failed(nil) }
+    }
+
     func delete(_ ids: [String]) async throws {
         guard !Task.isCancelled else { throw PhotoLibraryServiceError.cancelled }
         try validateWriteAuthorization()

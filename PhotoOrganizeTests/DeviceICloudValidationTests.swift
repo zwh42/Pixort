@@ -26,7 +26,7 @@ final class DeviceICloudValidationTests: XCTestCase {
         window.frame = scene.coordinateSpace.bounds
         window.windowLevel = .normal + 1
         window.rootViewController = UIHostingController(rootView:
-            NavigationStack { ScopeView(mode: .batch, onStart: {}) }.environment(store))
+            NavigationStack { ScopeView(onStart: {}) }.environment(store))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         try await Task.sleep(for: .milliseconds(700))
@@ -71,7 +71,7 @@ final class DeviceICloudValidationTests: XCTestCase {
         window.frame = scene.coordinateSpace.bounds
         window.windowLevel = .normal + 1
         window.rootViewController = UIHostingController(rootView:
-            NavigationStack { ScopeView(mode: .batch, onStart: {}) }.environment(store))
+            NavigationStack { ScopeView(onStart: {}) }.environment(store))
         window.makeKeyAndVisible()
         defer { window.isHidden = true; store.stopAnalysis() }
         try await Task.sleep(for: .milliseconds(700))
@@ -154,7 +154,7 @@ final class DeviceICloudValidationTests: XCTestCase {
         window.frame = scene.coordinateSpace.bounds
         window.windowLevel = .normal + 1
         window.rootViewController = UIHostingController(rootView:
-            NavigationStack { ScopeView(mode: .batch, onStart: {}) }.environment(store))
+            NavigationStack { ScopeView(onStart: {}) }.environment(store))
         window.makeKeyAndVisible()
         defer { window.isHidden = true; store.stopAnalysis() }
         store.analyze()
@@ -313,20 +313,20 @@ final class DeviceICloudValidationTests: XCTestCase {
         store.permission = service.authorization
         store.photos = items
         store.loading = true
-        XCTAssertTrue(store.startSession(mode: .batch, scope: PhotoScope(), preset: .randomTwenty))
+        XCTAssertTrue(store.startSession(mode: .swipe, scope: PhotoScope(), preset: .randomTwenty))
         XCTAssertFalse(store.sessionPhotos.isEmpty, "Sorting works while metadata refresh is in flight")
         let order = store.session?.photoIDs
         for item in items.prefix(100) { store.recordOriginalAvailability(true, id: item.id) }
         XCTAssertEqual(store.session?.photoIDs, order)
         store.loading = false
-        store.session = OrganizeSession(source: .system, mode: .batch, scope: PhotoScope(),
+        store.session = OrganizeSession(source: .system, mode: .swipe, scope: PhotoScope(),
             photoIDs: Array(items.prefix(600).map(\.id)))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = scene.coordinateSpace.bounds
         window.windowLevel = .normal + 1
         window.rootViewController = UIHostingController(rootView: NavigationStack {
-            WorkspaceView()
+            ScopeView(onStart: {})
         }.environment(store))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
@@ -334,7 +334,9 @@ final class DeviceICloudValidationTests: XCTestCase {
         func scrollViews(_ view: UIView) -> [UIScrollView] {
             (view as? UIScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
         }
-        let scroll = try XCTUnwrap(scrollViews(window).first { $0.contentSize.height > $0.bounds.height * 2 })
+        let scroll = try XCTUnwrap(scrollViews(window).first { $0.contentSize.height > $0.bounds.height })
+        let cards = store.homeSwipeIDs(limit: 4)
+        XCTAssertEqual(cards, Array(items.prefix(4).map(\.id)))
         store.updateConnectivity(.offline)
         store.analyze()
         XCTAssertTrue(store.analyzing)
@@ -348,6 +350,7 @@ final class DeviceICloudValidationTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(450))
         }
         frames.stop()
+        XCTAssertEqual(store.homeSwipeIDs(limit: 4), cards)
         store.stopAnalysis()
         let stopped = await waitUntil({ !store.analyzing }, timeout: 15)
         XCTAssertTrue(stopped)
@@ -358,7 +361,7 @@ final class DeviceICloudValidationTests: XCTestCase {
         try stage("display_performance_completed", ["photoCount": items.count,
             "initialListSeconds": firstListSeconds, "fullIndexSeconds": fullListSeconds,
             "previewsRead": tested, "sharpLocalPreviews": sharpCount, "warmCacheSeconds": warmSeconds,
-            "batchSize": store.sessionPhotos.count, "concurrentLocalAnalysis": true, "scrollFrameCount": intervals.count,
+            "poolSize": store.sessionPhotos.count, "concurrentLocalAnalysis": true, "scrollFrameCount": intervals.count,
             "scrollFrameP95Seconds": p95, "scrollFrameMaxSeconds": intervals.last ?? 0,
             "scrollFramesOver33ms": intervals.filter { $0 > 0.0335 }.count])
     }
@@ -504,6 +507,24 @@ final class DeviceICloudValidationTests: XCTestCase {
         XCTAssertGreaterThan(cloudCount, 1, "Need two still-cloud originals for separate mobile-data and Wi-Fi tests")
     }
 
+    /// Make exact comparison applicable even when the library has no natural pair.
+    /// Both comparison IDs read the same real PhotoKit asset. Only the test index gets a second entry.
+    private func comparisonStore(file: URL, cloud: PhotoItem, local: PhotoItem?) -> AppStore {
+        var peer = cloud
+        peer.id = "test-comparison-peer"
+        let real = [cloud] + (local.map { [$0] } ?? [])
+        let resources = ComparisonPhotoResources(real: real, cloud: cloud, peerID: peer.id)
+        let cache = directory.appendingPathComponent("comparison-cache-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: cache) }
+        let store = AppStore(snapshotURL: file, startServices: true,
+                             analyzer: PhotoAnalyzer(cacheURL: cache, resources: resources))
+        XCTAssertTrue(store.setAutomaticAnalysisEnabled(false))
+        store.permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        store.photos = real + [peer]
+        if let local { store.recordOriginalAvailability(true, id: local.id) }
+        return store
+    }
+
     func testRealWiFiDownloadAndConcurrentOrganizing() async throws {
         try requireRealDevice()
         let samples = try JSONDecoder().decode([Sample].self, from: Data(contentsOf: directory.appendingPathComponent("samples.json")))
@@ -517,12 +538,8 @@ final class DeviceICloudValidationTests: XCTestCase {
         let cloud = try XCTUnwrap(selected, "A sample must still need its iCloud original")
         let file = directory.appendingPathComponent("scoped-wifi-state.json")
         try? FileManager.default.removeItem(at: file)
-        let store = AppStore(snapshotURL: file, startServices: true)
-        XCTAssertTrue(store.setAutomaticAnalysisEnabled(false))
-        store.permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         let local = samples.first { !$0.cloud }?.photo
-        store.photos = [cloud] + (local.map { [$0] } ?? [])
-        if let local { store.recordOriginalAvailability(true, id: local.id) }
+        let store = comparisonStore(file: file, cloud: cloud, local: local)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = scene.coordinateSpace.bounds
@@ -536,7 +553,7 @@ final class DeviceICloudValidationTests: XCTestCase {
         }
         store.analyze()
         XCTAssertTrue(store.analyzing)
-        XCTAssertTrue(store.startSession(mode: .batch, scope: PhotoScope()))
+        XCTAssertTrue(store.startSession(mode: .swipe, scope: PhotoScope()))
         if let local {
             XCTAssertEqual(store.session?.photoIDs.first, local.id)
             store.decide(.keep, ids: [local.id])
@@ -569,10 +586,7 @@ final class DeviceICloudValidationTests: XCTestCase {
         let local = try XCTUnwrap(samples.first { !$0.cloud }?.photo)
         let file = directory.appendingPathComponent("offline-recovery-state.json")
         try? FileManager.default.removeItem(at: file)
-        let store = AppStore(snapshotURL: file, startServices: true)
-        XCTAssertTrue(store.setAutomaticAnalysisEnabled(false))
-        store.photos = [cloud, local]
-        store.recordOriginalAvailability(true, id: local.id)
+        let store = comparisonStore(file: file, cloud: cloud, local: local)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = scene.coordinateSpace.bounds
@@ -586,7 +600,7 @@ final class DeviceICloudValidationTests: XCTestCase {
             XCTFail("Actual offline connectivity is required; turn off Wi-Fi and mobile data")
             return
         }
-        XCTAssertTrue(store.startSession(mode: .batch, scope: PhotoScope()))
+        XCTAssertTrue(store.startSession(mode: .swipe, scope: PhotoScope()))
         store.decide(.keep, ids: [local.id])
         store.decide(.later, ids: [cloud.id])
         let order = store.session?.photoIDs
@@ -634,12 +648,8 @@ final class DeviceICloudValidationTests: XCTestCase {
         guard !cloud.isEmpty else { try stage("needs_cloud_samples"); XCTFail("An original must still require iCloud access"); return }
         let file = directory.appendingPathComponent("scoped-state.json")
         try? FileManager.default.removeItem(at: file)
-        let store = AppStore(snapshotURL: file, startServices: true)
-        XCTAssertTrue(store.setAutomaticAnalysisEnabled(false))
-        store.permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         let local = samples.first { !$0.cloud }?.photo
-        store.photos = [cloud[0]] + (local.map { [$0] } ?? [])
-        if let local { store.recordOriginalAvailability(true, id: local.id) }
+        let store = comparisonStore(file: file, cloud: cloud[0], local: local)
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -656,7 +666,7 @@ final class DeviceICloudValidationTests: XCTestCase {
         }
         store.analyze()
         XCTAssertTrue(store.analyzing)
-        XCTAssertTrue(store.startSession(mode: .batch, scope: PhotoScope()))
+        XCTAssertTrue(store.startSession(mode: .swipe, scope: PhotoScope()))
         if let local {
             XCTAssertEqual(store.session?.photoIDs.first, local.id)
             store.decide(.keep, ids: [local.id])
@@ -689,6 +699,31 @@ final class DeviceICloudValidationTests: XCTestCase {
 
         try stage("cellular_completed", ["mobileOriginalBytes": mobileRead.bytes,
             "concurrentOrganizing": true, "localOriginalPriority": local != nil])
+    }
+}
+
+private actor ComparisonPhotoResources: PhotoAnalysisResources {
+    private let reader: PhotoKitAnalysisResources
+    private let cloud: PhotoItem
+    private let peerID: String
+    private var downloaded: PhotoDigestResult?
+
+    init(real: [PhotoItem], cloud: PhotoItem, peerID: String) {
+        reader = PhotoKitAnalysisResources(items: real)
+        self.cloud = cloud
+        self.peerID = peerID
+    }
+
+    func original(for item: PhotoItem, allowNetwork: Bool, access: PhotoAnalysisAccess) async -> PhotoDigestResult {
+        let asset = item.id == peerID ? cloud : item
+        if asset.id == cloud.id, let downloaded { return downloaded }
+        let result = await reader.original(for: asset, allowNetwork: allowNetwork, access: access)
+        if asset.id == cloud.id, allowNetwork, result.digest != nil { downloaded = result }
+        return result
+    }
+
+    func feature(for item: PhotoItem, allowNetwork: Bool, access: PhotoAnalysisAccess) async -> PhotoFeatureResult {
+        await reader.feature(for: item.id == peerID ? cloud : item, allowNetwork: allowNetwork, access: access)
     }
 }
 

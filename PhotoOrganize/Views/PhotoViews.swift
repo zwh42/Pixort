@@ -2,27 +2,69 @@ import SwiftUI
 import PhotosUI
 import AVKit
 
+private struct SwipePreheat: ViewModifier {
+    @Environment(AppStore.self) private var store
+    let ids: [String]
+    private struct Window: Equatable {
+        let ids: [String]
+        let revision: UUID
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: Window(ids: ids, revision: store.previewEpoch)) {
+                guard !Task.isCancelled else { return }
+                store.preheatPreviews(for: ids, size: PhotoImage.swipePreviewSize)
+            }
+            .onDisappear { store.preheatPreviews(for: [], size: PhotoImage.swipePreviewSize) }
+    }
+}
+
+extension View {
+    func preheatSwipePreviews(_ ids: [String]) -> some View {
+        modifier(SwipePreheat(ids: ids))
+    }
+}
+
 struct PhotoImage: View {
+    static let swipePreviewSize = CGSize(width: 1400, height: 1400)
+
+    private struct PreviewRequest: Equatable {
+        let id: String
+        let size: CGSize
+        let allowNetwork: Bool
+        let epoch: UUID
+    }
+
     let photo: PhotoItem
     var fit = false
     var allowNetwork = false
     var thumbnailSize: CGFloat? = nil
+    var tracksViewing = false
+    var onPreview: ((String, Bool) -> Void)? = nil
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppStore.self) private var store
     @State private var image: UIImage?
     @State private var loading = true
     @State private var loadedPhotoID: String?
     @State private var activeRequest: UUID?
 
-    private var previewSize: CGFloat { thumbnailSize ?? (fit ? 1400 : 420) }
-    private var requestKey: String { "\(photo.id)-\(allowNetwork)-\(previewSize)-\(store.previewEpoch)" }
+    private var previewSize: CGSize {
+        if fit, thumbnailSize == nil { return Self.swipePreviewSize }
+        let side = thumbnailSize ?? 420
+        return CGSize(width: side, height: side)
+    }
 
     var body: some View {
+        let request = PreviewRequest(id: photo.id, size: previewSize, allowNetwork: allowNetwork, epoch: store.previewEpoch)
         GeometryReader { geometry in
             Group {
-                if photo.demoResource == nil && store.photo(photo.id) == nil {
+                if photo.demoResource == nil && !store.hasPhoto(photo.id) {
                     Text(L("照片当前无法访问")).font(.caption).foregroundStyle(.secondary)
                 } else if photo.demoResource?.hasPrefix("demo-") == true {
                     DemoScreenshot(ticket: photo.demoResource == "demo-ticket")
+                } else if photo.demoResource == "artwork-sunrise" {
+                    LakePostcard()
                 } else if let resource = photo.demoResource {
                     DemoArtwork(resource: resource)
                 } else if let image, loadedPhotoID == photo.id {
@@ -31,32 +73,106 @@ struct PhotoImage: View {
                 } else {
                     VStack(spacing: 8) {
                         if loading || loadedPhotoID != photo.id { ProgressView() }
-                        else { Image(systemName: "photo").font(.title2) }
+                        else { Image(systemName: "photo").font(.title2).foregroundStyle(KachaPalette.tertiary) }
                         if !loading, loadedPhotoID == photo.id {
-                            Text(L("预览暂不可用")).font(.caption).foregroundStyle(.secondary)
+                            Text(L("预览暂不可用")).font(.caption).foregroundStyle(KachaPalette.secondary)
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(.secondarySystemBackground))
+                        .background(KachaPalette.surface)
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
         }
-        .task(id: requestKey) {
+        .task(id: request) {
+            guard photo.demoResource == nil else {
+                onPreview?(photo.id, !photo.isCloudPlaceholder)
+                return
+            }
             let token = UUID()
             let requestedPhotoID = photo.id
             activeRequest = token
             loading = true
             if loadedPhotoID != requestedPhotoID { image = nil; loadedPhotoID = nil }
-            guard photo.demoResource == nil else { loading = false; return }
-            let loadedImage = await store.preview(for: photo,
-                size: CGSize(width: previewSize, height: previewSize), allowNetwork: allowNetwork)
+            let loadedImage = await store.preview(for: photo, size: request.size, allowNetwork: request.allowNetwork)
             guard !Task.isCancelled, activeRequest == token else { return }
             image = loadedImage
             loadedPhotoID = requestedPhotoID
             loading = false
+            onPreview?(requestedPhotoID, loadedImage != nil)
+        }
+        .background {
+            if tracksViewing, scenePhase == .active,
+               (photo.demoResource != nil && !photo.isCloudPlaceholder) || (image != nil && loadedPhotoID == photo.id) {
+                Color.clear.task(id: photo.id) {
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    store.recordViewedPhoto(photo.id)
+                }
+            }
         }
         .accessibilityLabel(photo.isLive ? L("实况照片") : photo.subtitle)
+    }
+}
+
+/// Original demonstration illustration, drawn in a fixed landscape composition.
+private struct LakePostcard: View {
+    var body: some View {
+        Canvas { context, size in
+            let scale = max(size.width / 600, size.height / 360)
+            context.translateBy(x: (size.width - 600 * scale) / 2, y: (size.height - 360 * scale) / 2)
+            context.scaleBy(x: scale, y: scale)
+            let sky = Gradient(colors: [
+                Color(red: 0.56, green: 0.71, blue: 0.72),
+                Color(red: 0.97, green: 0.83, blue: 0.65),
+                Color(red: 0.98, green: 0.74, blue: 0.53)
+            ])
+            context.fill(Path(CGRect(x: 0, y: 0, width: 600, height: 360)),
+                         with: .linearGradient(sky, startPoint: .zero, endPoint: CGPoint(x: 210, y: 240)))
+            context.fill(Path(ellipseIn: CGRect(x: 382, y: 106, width: 41, height: 41)),
+                         with: .color(Color(red: 1, green: 0.91, blue: 0.72)))
+
+            func ridge(_ points: [CGPoint], color: Color) {
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: 360))
+                path.addLines(points)
+                path.addLine(to: CGPoint(x: 600, y: 360))
+                path.closeSubpath()
+                context.fill(path, with: .color(color))
+            }
+            ridge([.init(x: 0, y: 158), .init(x: 65, y: 140), .init(x: 127, y: 151),
+                   .init(x: 197, y: 115), .init(x: 231, y: 123), .init(x: 269, y: 112),
+                   .init(x: 342, y: 143), .init(x: 394, y: 158), .init(x: 491, y: 126),
+                   .init(x: 545, y: 143), .init(x: 600, y: 137)],
+                  color: Color(red: 0.52, green: 0.61, blue: 0.61).opacity(0.65))
+            ridge([.init(x: 0, y: 145), .init(x: 66, y: 155), .init(x: 99, y: 151),
+                   .init(x: 170, y: 170), .init(x: 213, y: 165), .init(x: 285, y: 186),
+                   .init(x: 359, y: 179), .init(x: 457, y: 155), .init(x: 494, y: 159),
+                   .init(x: 553, y: 140), .init(x: 600, y: 149)],
+                  color: Color(red: 0.35, green: 0.49, blue: 0.49))
+            let water = Gradient(colors: [Color(red: 0.83, green: 0.78, blue: 0.64),
+                                          Color(red: 0.45, green: 0.62, blue: 0.60)])
+            context.fill(Path(CGRect(x: 0, y: 192, width: 600, height: 168)),
+                         with: .linearGradient(water, startPoint: CGPoint(x: 300, y: 192),
+                                              endPoint: CGPoint(x: 300, y: 360)))
+            for i in 0..<22 {
+                let step = CGFloat(i)
+                let width = 7 + step * 2.7
+                let x = 403 + sin(step * 1.8) * (4 + step * 0.65)
+                let y = 194 + step * 2 + step * step * 0.18
+                context.fill(Path(ellipseIn: CGRect(x: x - width / 2, y: y, width: width, height: 1 + step * 0.06)),
+                             with: .color(.white.opacity(0.40 - Double(i) * 0.01)))
+            }
+            let silhouette = Color(red: 0.16, green: 0.27, blue: 0.26)
+            var boat = Path()
+            boat.move(to: CGPoint(x: 218, y: 247))
+            boat.addQuadCurve(to: CGPoint(x: 258, y: 246), control: CGPoint(x: 234, y: 251))
+            boat.addQuadCurve(to: CGPoint(x: 218, y: 247), control: CGPoint(x: 233, y: 258))
+            context.fill(boat, with: .color(silhouette))
+            var sail = Path()
+            sail.addLines([CGPoint(x: 239, y: 214), CGPoint(x: 239, y: 246), CGPoint(x: 220, y: 245)])
+            sail.closeSubpath()
+            context.fill(sail, with: .color(Color(red: 0.98, green: 0.91, blue: 0.75)))
+        }
     }
 }
 
@@ -128,251 +244,86 @@ private struct DemoScreenshot: View {
     }
 }
 
-struct PhotoTile: View {
-    let photo: PhotoItem
-    var decision: PhotoDecision?
-    var action: () -> Void
-    var detail: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        ZStack(alignment: .bottomTrailing) {
-            Button(action: action) {
-                PhotoImage(photo: photo)
-                    .aspectRatio(1, contentMode: .fit)
-                    .clipShape(shape)
-                    .overlay {
-                        if decision == .delete {
-                            shape.strokeBorder(KachaPalette.dangerFill, lineWidth: 2.5)
-                        } else if decision == .keep {
-                            shape.strokeBorder(KachaPalette.accent.opacity(0.6), lineWidth: 1.5)
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        Group {
-                            if decision == .delete {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.title3)
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, KachaPalette.dangerFill)
-                            } else if decision == .keep {
-                                Image(systemName: "checkmark.shield.fill")
-                                    .font(.title3)
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(KachaPalette.onAccent, KachaPalette.accent)
-                            } else {
-                                Circle()
-                                    .strokeBorder(.white.opacity(0.9), lineWidth: 1.5)
-                                    .background(Circle().fill(.black.opacity(0.24)))
-                                    .frame(width: 22, height: 22)
-                            }
-                        }
-                        .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
-                        .padding(6)
-                    }
-                    .overlay(alignment: .bottomLeading) {
-                        if photo.isLive || photo.isFavorite {
-                            HStack(spacing: 4) {
-                                if photo.isLive { Text("LIVE").font(.caption2.weight(.bold)) }
-                                if photo.isFavorite { Image(systemName: "heart.fill").font(.caption2) }
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 3)
-                            .background(.black.opacity(0.55), in: Capsule(style: .continuous))
-                            .padding(6)
-                        }
-                    }
-                    .scaleEffect(!reduceMotion && decision == .delete ? 0.94 : 1)
-                    .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.2), value: decision)
-                    // Clipped image content must not intercept controls above
-                    // or beside the tile, including the bulk keep action.
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(photo.subtitle)，\(decision == .delete ? L("已选待删") : decision == .keep ? L("已保留") : L("未选择"))")
-            .accessibilityAddTraits(decision == .delete ? .isSelected : [])
-            .accessibilityIdentifier("photo.\(photo.id)")
-
-            Button(action: detail) {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 26, height: 26)
-                    .background(.black.opacity(0.54), in: Circle())
-                    .frame(width: 44, height: 44, alignment: .bottomTrailing)
-                    .padding(5)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L("查看照片详情"))
-        }
-    }
-}
-
-/// Similar-group grid tile with unambiguous ✕-to-delete semantics:
-/// photos marked with a red ✕ will be deleted on one-tap cleanup; unmarked photos
-/// stay bright and are kept (with a green "推荐" tag on the suggested photo).
-struct SimilarPhotoTile: View {
-    let photo: PhotoItem
-    let isMarkedDelete: Bool
-    let isRecommended: Bool
-    var action: () -> Void
-    var detail: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        ZStack(alignment: .bottomTrailing) {
-            Button(action: action) {
-                PhotoImage(photo: photo)
-                    .aspectRatio(1, contentMode: .fit)
-                    .overlay {
-                        if isMarkedDelete {
-                            Color.black.opacity(0.28)
-                        }
-                    }
-                    .clipShape(shape)
-                    .overlay {
-                        if isMarkedDelete {
-                            shape.strokeBorder(KachaPalette.dangerFill, lineWidth: 2.5)
-                        } else if isRecommended {
-                            shape.strokeBorder(KachaPalette.accent.opacity(0.75), lineWidth: 2)
-                        }
-                    }
-                    .overlay(alignment: .topLeading) {
-                        if isRecommended {
-                            HStack(spacing: 3) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 9, weight: .bold))
-                                Text(L("推荐"))
-                                    .font(.caption2.weight(.bold))
-                            }
-                            .foregroundStyle(.white.opacity(isMarkedDelete ? 0.85 : 1))
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(
-                                (isMarkedDelete ? Color.black.opacity(0.50) : KachaPalette.accent),
-                                in: Capsule(style: .continuous)
-                            )
-                            .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
-                            .padding(6)
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        Group {
-                            if isMarkedDelete {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.title3.weight(.semibold))
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, KachaPalette.dangerFill)
-                            } else {
-                                Circle()
-                                    .strokeBorder(.white.opacity(0.92), lineWidth: 1.5)
-                                    .background(Circle().fill(.black.opacity(0.24)))
-                                    .frame(width: 22, height: 22)
-                            }
-                        }
-                        .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
-                        .padding(6)
-                    }
-                    .overlay(alignment: .bottomLeading) {
-                        if photo.isLive || photo.isFavorite {
-                            HStack(spacing: 4) {
-                                if photo.isLive { Text("LIVE").font(.caption2.weight(.bold)) }
-                                if photo.isFavorite { Image(systemName: "heart.fill").font(.caption2) }
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 3)
-                            .background(.black.opacity(0.55), in: Capsule(style: .continuous))
-                            .padding(6)
-                        }
-                    }
-                    .scaleEffect(!reduceMotion && isMarkedDelete ? 0.95 : 1)
-                    .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.2), value: isMarkedDelete)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(photo.subtitle)，\(isRecommended ? "\(L("推荐"))，" : "")\(isMarkedDelete ? L("已标 ✕ 待删") : L("保留"))")
-            .accessibilityAddTraits(isMarkedDelete ? .isSelected : [])
-            .accessibilityIdentifier("photo.\(photo.id)")
-
-            Button(action: detail) {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 26, height: 26)
-                    .background(.black.opacity(0.54), in: Circle())
-                    .frame(width: 44, height: 44, alignment: .bottomTrailing)
-                    .padding(5)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L("查看照片详情"))
-        }
-    }
-}
-
 /// Pinch-to-zoom and double-tap detail viewer so users can inspect focus and sharpness.
-private struct ZoomablePhotoStage<Content: View>: View {
+@Observable final class PhotoZoom {
+    var scale: CGFloat = 1
+    var baseScale: CGFloat = 1
+    var offset: CGSize = .zero
+    var lastOffset: CGSize = .zero
+}
+
+struct ZoomablePhotoStage<Content: View>: View {
+    var showsZoomControl = false
+    var linkedZoom: PhotoZoom?
     @ViewBuilder var content: () -> Content
-    @State private var scale: CGFloat = 1
-    @State private var baseScale: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var lastOffset: CGSize = .zero
+    @State private var localZoom = PhotoZoom()
+    private var zoom: PhotoZoom { linkedZoom ?? localZoom }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geometry in
             content()
                 .frame(width: geometry.size.width, height: geometry.size.height)
-                .scaleEffect(scale)
-                .offset(offset)
+                .scaleEffect(zoom.scale)
+                .offset(zoom.offset)
                 .contentShape(Rectangle())
                 .gesture(
                     MagnifyGesture()
                         .onChanged { value in
-                            let proposed = baseScale * value.magnification
-                            scale = min(4, max(1, proposed))
+                            let proposed = zoom.baseScale * value.magnification
+                            zoom.scale = min(4, max(1, proposed))
                         }
                         .onEnded { _ in
-                            if scale <= 1.05 {
+                            if zoom.scale <= 1.05 {
                                 resetZoom()
                             } else {
-                                baseScale = scale
+                                zoom.baseScale = zoom.scale
                             }
                         }
                 )
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 10)
                         .onChanged { value in
-                            guard scale > 1.05 else { return }
-                            let maxX = geometry.size.width * (scale - 1) * 0.5
-                            let maxY = geometry.size.height * (scale - 1) * 0.5
-                            offset = CGSize(
-                                width: min(maxX, max(-maxX, lastOffset.width + value.translation.width)),
-                                height: min(maxY, max(-maxY, lastOffset.height + value.translation.height))
+                            guard zoom.scale > 1.05 else { return }
+                            let maxX = geometry.size.width * (zoom.scale - 1) * 0.5
+                            let maxY = geometry.size.height * (zoom.scale - 1) * 0.5
+                            zoom.offset = CGSize(
+                                width: min(maxX, max(-maxX, zoom.lastOffset.width + value.translation.width)),
+                                height: min(maxY, max(-maxY, zoom.lastOffset.height + value.translation.height))
                             )
                         }
-                        .onEnded { _ in lastOffset = offset },
-                    including: scale > 1.05 ? .all : .none
+                        .onEnded { _ in zoom.lastOffset = zoom.offset },
+                    including: zoom.scale > 1.05 ? .all : .none
                 )
                 .onTapGesture(count: 2) {
-                    if scale > 1.05 {
-                        resetZoom()
-                    } else {
-                        withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.1)) {
-                            scale = 2.4
-                            baseScale = 2.4
+                    toggleZoom()
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if showsZoomControl {
+                        Button(action: toggleZoom) {
+                            Image(systemName: zoom.scale > 1.05 ? "minus.magnifyingglass" : "plus.magnifyingglass")
+                                .frame(width: 44, height: 44).kachaControl(in: Circle())
                         }
+                        .accessibilityLabel(zoom.scale > 1.05 ? L("还原大小") : L("放大照片"))
+                        .padding(8)
                     }
                 }
         }
         .clipped()
     }
 
+    private func toggleZoom() {
+        if zoom.scale > 1.05 { resetZoom() }
+        else {
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.1)) {
+                zoom.scale = 2.4; zoom.baseScale = zoom.scale
+            }
+        }
+    }
+
     private func resetZoom() {
         withAnimation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.08)) {
-            scale = 1; baseScale = 1; offset = .zero; lastOffset = .zero
+            zoom.scale = 1; zoom.baseScale = 1; zoom.offset = .zero; zoom.lastOffset = .zero
         }
     }
 }
@@ -380,6 +331,7 @@ private struct ZoomablePhotoStage<Content: View>: View {
 struct PhotoDetailView: View {
     let photo: PhotoItem
     var protectedPreview = false
+    var showsDayContext = false
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var allowNetwork = false
@@ -399,12 +351,14 @@ struct PhotoDetailView: View {
                     else if let live, loadedLivePhotoID == photo.id { NativeLivePhoto(photo: live) }
                     else {
                         ZoomablePhotoStage {
-                            PhotoImage(photo: photo, fit: true, allowNetwork: allowNetwork)
+                            PhotoImage(photo: photo, fit: true, allowNetwork: allowNetwork, tracksViewing: !protectedPreview)
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(KachaPalette.canvas)
+                .background(KachaPalette.glassRow)
+                .clipShape(.rect(cornerRadius: 24))
+                .padding(.horizontal, 8)
 
                 VStack(spacing: 12) {
                     VStack(spacing: 4) {
@@ -434,7 +388,7 @@ struct PhotoDetailView: View {
                     }
 
                     HStack(spacing: 12) {
-                        SourceTagMenu(photoID: photo.id)
+                        if !protectedPreview { SourceTagMenu(photoID: photo.id) }
                         if photo.isLive || photo.isVideo {
                             Button {
                                 if photo.demoResource != nil {
@@ -483,10 +437,33 @@ struct PhotoDetailView: View {
                 }
                 .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 16)
                 .frame(maxWidth: .infinity)
-                .background(KachaFloatingBarBackground())
+                .kachaDock()
             }
+            .background(KachaAmbientBackdrop(overridePhoto: photo))
             .navigationTitle(L("查看照片")).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("完成")) { dismiss() } } }
+            .toolbar {
+                if showsDayContext, !photo.isVideo, !store.isProtected(photo.id), store.hasPhoto(photo.id) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        NavigationLink { FaceLabelView(photo: photo) } label: {
+                            Label(L("标记人物"), systemImage: "person.crop.circle.badge.plus")
+                        }
+                        .accessibilityIdentifier("detail.people")
+                        .simultaneousGesture(TapGesture().onEnded { player?.pause() })
+                    }
+                }
+                if showsDayContext, let date = photo.createdAt, !store.isProtected(photo.id), store.hasPhoto(photo.id) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        NavigationLink {
+                            DayContextView(anchor: photo, date: date)
+                        } label: {
+                            Text(L("查看当天"))
+                        }
+                        .accessibilityIdentifier("detail.day")
+                        .simultaneousGesture(TapGesture().onEnded { player?.pause() })
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button(L("完成")) { dismiss() } }
+            }
         }
         .onDisappear { cancelLivePhotoRequest(); player?.pause() }
         .onChange(of: store.previewEpoch) { _, _ in
@@ -552,5 +529,103 @@ private struct NativeLivePhoto: UIViewRepresentable {
     static func dismantleUIView(_ uiView: PHLivePhotoView, coordinator: ()) {
         uiView.stopPlayback()
         uiView.livePhoto = nil
+    }
+}
+
+/// A filmstrip keeps the swipe deck stationary. No decision actions or network loads.
+private struct DayContextView: View {
+    let anchor: PhotoItem
+    let date: Date
+    @Environment(AppStore.self) private var store
+    @State private var selection: String?
+    @State private var preview = AsyncDerivedState<Request, [PhotoItem]>()
+    private struct Request: Equatable, Sendable {
+        let revision: UInt64
+        let session: UUID?
+    }
+
+    var body: some View {
+        let request = Request(revision: store.scopeRevision, session: store.session?.id)
+        Group {
+            if let items = preview.output(matching: request) {
+                if items.isEmpty {
+                    ContentUnavailableView(L("照片当前无法访问"), systemImage: "photo.badge.exclamationmark")
+                } else if items.count == 1 {
+                    ContentUnavailableView(L("当天没有其他符合条件的照片"), systemImage: "calendar")
+                } else {
+                    viewer(items)
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(KachaAmbientBackdrop())
+        .navigationTitle(LDate(date)).navigationBarTitleDisplayMode(.inline)
+        .task(id: request) {
+            let catalog = store.catalog, session = store.session, current = anchor
+            await preview.update(query: request) { catalog.dayContext(for: current, session: session) }
+        }
+    }
+
+    private func viewer(_ items: [PhotoItem]) -> some View {
+        let index = items.firstIndex { $0.id == (selection ?? anchor.id) }
+            ?? items.firstIndex { $0.id == anchor.id } ?? 0
+        let item = items[index]
+        return VStack(spacing: 14) {
+            ZoomablePhotoStage(showsZoomControl: true) {
+                PhotoImage(photo: item, fit: true)
+            }
+            .id(item.id)
+            .clipShape(.rect(cornerRadius: 20))
+            .padding(.horizontal, 12)
+            HStack {
+                Text(item.createdAt ?? date, style: .time)
+                Spacer()
+                Text(L("第 %@ 张 / 共 %@ 张", String(index + 1), String(items.count)))
+                    .accessibilityIdentifier("day.position")
+            }
+            .font(.subheadline.weight(.medium)).monospacedDigit()
+            .padding(.horizontal, 20)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(items) { photo in
+                            Button {
+                                selection = photo.id
+                                proxy.scrollTo(photo.id, anchor: .center)
+                            } label: {
+                                PhotoImage(photo: photo, thumbnailSize: 220)
+                                    .frame(width: 68, height: 76)
+                                    .clipShape(.rect(cornerRadius: 10))
+                                    .overlay(alignment: .bottomLeading) {
+                                        if photo.id == anchor.id {
+                                            Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.white)
+                                                .padding(5).background(.black.opacity(0.62), in: Circle()).padding(4)
+                                        }
+                                    }
+                                    .padding(3)
+                                    .overlay {
+                                        if photo.id == item.id {
+                                            RoundedRectangle(cornerRadius: 13).stroke(KachaPalette.accent, lineWidth: 2)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel((photo.id == anchor.id ? L("当前照片") + " " : "") + LDate(photo.createdAt ?? date, time: true))
+                            .accessibilityAddTraits(photo.id == item.id ? .isSelected : [])
+                            .accessibilityIdentifier("day.photo.\(photo.id)")
+                            .id(photo.id)
+                        }
+                    }.padding(.horizontal, 14)
+                }
+                .frame(height: 88)
+                .onAppear { proxy.scrollTo(item.id, anchor: .center) }
+            }
+            Text(L("仅供查看，不改变本轮进度。"))
+                .font(.footnote).foregroundStyle(KachaPalette.secondary)
+                .multilineTextAlignment(.center).padding(.horizontal)
+        }
+        .padding(.vertical, 12)
     }
 }

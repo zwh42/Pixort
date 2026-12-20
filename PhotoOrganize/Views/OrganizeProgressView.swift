@@ -1,13 +1,13 @@
 import SwiftUI
 
 struct OrganizeProgressView: View {
-    let mode: OrganizeMode
     var onStart: () -> Void
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        let months = store.monthProgress
-        let overview = PhotoJoyInsights.overview(months: months, history: store.history, source: store.source)
+        let metrics = store.homeMetrics
+        let months = metrics.months
+        let overview = metrics.overview
         List {
             Group {
                 if overview.totalPhotos > 0 {
@@ -15,18 +15,18 @@ struct OrganizeProgressView: View {
                         HStack(spacing: 16) {
                             ZStack {
                                 KachaProgressRing(fraction: overview.fraction, tint: KachaPalette.accent,
-                                                  track: KachaPalette.surface, lineWidth: 6)
-                                    .frame(width: 64, height: 64)
+                                                  track: KachaPalette.surface, lineWidth: 4.5)
+                                    .frame(width: 56, height: 56)
                                 Text(overview.fraction.formatted(.percent.precision(.fractionLength(0)).locale(AppLanguage.shared.locale)))
-                                    .font(.footnote.weight(.bold)).fontDesign(.rounded).monospacedDigit()
+                                    .font(.caption.weight(.bold)).monospacedDigit()
                                     .foregroundStyle(KachaPalette.ink)
                             }
-                            VStack(alignment: .leading, spacing: 5) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(L("总整理进度"))
-                                    .font(KachaTypography.heading(size: 14, relativeTo: .caption, fallback: .caption.weight(.semibold)))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(KachaPalette.secondary)
                                 Text(L("已完成 %@ / %@ 个月", String(overview.completedMonths), String(overview.totalMonths)))
-                                    .font(.headline.weight(.bold)).fontDesign(.rounded)
+                                    .font(.headline.weight(.semibold)).monospacedDigit()
                                 HStack(spacing: 8) {
                                     Text(L("已整理 %@ 张", String(overview.decidedCount)))
                                         .font(.caption.weight(.medium)).monospacedDigit()
@@ -61,7 +61,7 @@ struct OrganizeProgressView: View {
                 Section(L("月份进度")) {
                     ForEach(months) { month in
                         NavigationLink {
-                            MonthHistoryView(month: month, mode: mode, onStart: onStart)
+                            MonthHistoryView(month: month, onStart: onStart)
                         } label: { MonthProgressRow(month: month) }
                         .accessibilityIdentifier("history.month.\(month.id)")
                     }
@@ -99,11 +99,11 @@ private struct MonthProgressRow: View {
                 }
                 Spacer(minLength: 8)
                 Text(percentText)
-                    .font(.subheadline.weight(.bold)).fontDesign(.rounded).monospacedDigit()
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
                     .foregroundStyle(completed ? KachaPalette.warm : KachaPalette.accent)
             }
             KachaProgressBar(value: Double(month.decided), total: Double(max(1, month.total)),
-                             tint: completed ? KachaPalette.warm : KachaPalette.accent, height: 6)
+                             tint: completed ? KachaPalette.warm : KachaPalette.accent, height: 4)
                 .accessibilityLabel(L("月份进度"))
             HStack {
                 Text(L("已决定 %@ / %@", String(month.decided), String(month.total)))
@@ -118,11 +118,11 @@ private struct MonthProgressRow: View {
 
 private struct MonthHistoryView: View {
     let month: MonthProgress
-    let mode: OrganizeMode
     var onStart: () -> Void
     @Environment(AppStore.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var replacing = false
+    @State private var starting = false
     @State private var revisiting: PhotoHistoryRecord?
     @State private var detail: PhotoItem?
 
@@ -142,16 +142,22 @@ private struct MonthHistoryView: View {
     }
 
     var body: some View {
+        let current = currentMonth
+        let startEnabled = current.unreviewed > 0 && !store.loading && !starting
         List {
             Group {
-                Section { MonthProgressRow(month: currentMonth) }
+                Section { MonthProgressRow(month: current) }
                 if month.start != nil {
                     Section {
                         Button {
                             if store.session != nil { replacing = true } else { begin() }
-                        } label: { Text(L("随机整理这个月20张")) }
-                            .disabled(currentMonth.unreviewed == 0 || store.loading)
-                            .accessibilityIdentifier("history.startMonth")
+                        } label: {
+                            Text(L("随机整理这个月20张"))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(startEnabled ? KachaPalette.accent : KachaPalette.tertiary)
+                        }
+                        .disabled(!startEnabled)
+                        .accessibilityIdentifier("history.startMonth")
                     }
                 }
                 Section(L("已保存的决定")) {
@@ -197,9 +203,9 @@ private struct MonthHistoryView: View {
             .navigationTitle(month.title).navigationBarTitleDisplayMode(.inline)
             .sheet(item: $detail) { PhotoDetailView(photo: $0) }
             .confirmationDialog(L("开始新的整理？"), isPresented: $replacing, titleVisibility: .visible) {
-                Button(L("替换上次任务")) { begin() }
+                Button(L("开始新一组")) { begin() }
                 Button(L("取消"), role: .cancel) {}
-            } message: { Text(L("将进入新的整理范围。之前的待删和稍后项目会保留在首页待复核清单，不会删除系统照片。")) }
+            } message: { Text(L("未看的照片仍留在相册中。之前的待删和稍后记录会单独保留。")) }
             .alert(L("将这张照片放回未整理？"), isPresented: Binding(get: { revisiting != nil }, set: { if !$0 { revisiting = nil } }), presenting: revisiting) { record in
                 Button(L("重新整理")) { store.revisitHistory(record.photo.id); revisiting = nil }
                 Button(L("取消"), role: .cancel) { revisiting = nil }
@@ -225,7 +231,12 @@ private struct MonthHistoryView: View {
 
     private func begin() {
         // A selected historical month is a fixed range, not the current month preset.
-        let plan = store.roundPlan(scope: scope, preset: .randomTwenty)
-        if !plan.photoIDs.isEmpty, store.startSession(mode: mode, scope: scope, preset: .randomTwenty) { onStart() }
+        guard !starting else { return }
+        starting = true
+        let request = SavedRound(source: store.source, title: "", scope: scope, preset: .randomTwenty)
+        Task {
+            defer { starting = false }
+            if await store.startRound(request) { onStart() }
+        }
     }
 }

@@ -7,7 +7,7 @@ enum RoundPreset: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .custom: L("自定义范围")
         case .thisMonth: L("本月未整理")
-        case .randomTwenty: L("随机20张")
+        case .randomTwenty: L("随机一组")
         }
     }
 }
@@ -43,6 +43,19 @@ struct PhotoHistoryRecord: Codable, Equatable, Identifiable, Sendable {
 /// Latest explicit outcome per asset, independent of the active task and its cache.
 struct OrganizeHistory: Codable, Equatable, Sendable {
     private(set) var records: [String: PhotoHistoryRecord] = [:]
+    private var viewDates: [String: [String: Date]]?
+
+    func recentViews(for source: LibrarySource) -> [String: Date] { viewDates?[source.rawValue] ?? [:] }
+
+    mutating func recordView(_ id: String, source: LibrarySource, at date: Date) {
+        if viewDates == nil { viewDates = [:] }
+        viewDates?[source.rawValue, default: [:]][id] = date
+    }
+
+    mutating func expireViews(now: Date = Date()) {
+        let cutoff = now.addingTimeInterval(-14 * 86_400)
+        viewDates = viewDates?.mapValues { $0.filter { $0.value >= cutoff } }
+    }
 
     func record(_ id: String, source: LibrarySource) -> PhotoHistoryRecord? { records["\(source.rawValue):\(id)"] }
     func items(for source: LibrarySource) -> [PhotoHistoryRecord] {
@@ -59,9 +72,15 @@ struct OrganizeHistory: Codable, Equatable, Sendable {
         records["\(source.rawValue):\(id)"] = record
     }
     mutating func remove(_ ids: Set<String>, source: LibrarySource) {
-        for id in ids { records["\(source.rawValue):\(id)"] = nil }
+        for id in ids {
+            records["\(source.rawValue):\(id)"] = nil
+            viewDates?[source.rawValue]?[id] = nil
+        }
     }
-    mutating func resetDemo() { records = records.filter { $0.value.source != .demo } }
+    mutating func resetDemo() {
+        records = records.filter { $0.value.source != .demo }
+        viewDates?[LibrarySource.demo.rawValue] = nil
+    }
     mutating func refreshPhotos(_ photos: [PhotoItem], source: LibrarySource) {
         for photo in photos {
             let key = "\(source.rawValue):\(photo.id)"
@@ -83,25 +102,81 @@ struct OrganizeHistory: Codable, Equatable, Sendable {
     }
 
     func months(photos: [PhotoItem], source: LibrarySource, calendar: Calendar = .current) -> [MonthProgress] {
-        var available = Dictionary(photos.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        // Only our confirmed outcomes count as removed, never inaccessible assets.
-        for record in records.values where record.source == source && record.status == .deleted {
-            if available[record.photo.id] == nil { available[record.photo.id] = record.photo }
+        var statusByPhotoID: [String: PhotoHistoryStatus] = [:]
+        statusByPhotoID.reserveCapacity(records.count)
+        var deletedExtras: [PhotoItem] = []
+        for record in records.values where record.source == source {
+            statusByPhotoID[record.photo.id] = record.status
+            if record.status == .deleted { deletedExtras.append(record.photo) }
         }
-        var buckets: [String: MonthProgress] = [:]
-        for photo in available.values {
-            let month = photo.createdAt.flatMap { calendar.dateInterval(of: .month, for: $0)?.start }
-            let key = month.map { String($0.timeIntervalSince1970) } ?? "unknown"
-            var progress = buckets[key] ?? MonthProgress(id: key, start: month)
-            progress.total += 1
-            if let status = record(photo.id, source: source)?.status {
-                if status.isDecided { progress.decided += 1 }
-                if status == .later { progress.later += 1 }
-                if status == .deleted { progress.deleted += 1 }
+
+        // Deduplicate by photo ID while preserving only our confirmed outcomes as removed.
+        var seen = Set<String>()
+        seen.reserveCapacity(photos.count + deletedExtras.count)
+
+        struct MonthKey: Hashable {
+            let year: Int
+            let month: Int
+        }
+        var monthStartCache: [MonthKey: Date] = [:]
+        var buckets: [Int: MonthProgress] = [:]
+        var unknownBucket: MonthProgress?
+
+        func ingest(_ photo: PhotoItem) {
+            guard seen.insert(photo.id).inserted else { return }
+            let status = statusByPhotoID[photo.id]
+            let isDecided = status?.isDecided == true
+            let isLater = status == .later
+            let isDeleted = status == .deleted
+
+            if let createdAt = photo.createdAt {
+                let comps = calendar.dateComponents([.year, .month], from: createdAt)
+                if let year = comps.year, let month = comps.month {
+                    let bucketID = year &* 16 &+ month
+                    if var existing = buckets[bucketID] {
+                        existing.total += 1
+                        if isDecided { existing.decided += 1 }
+                        if isLater { existing.later += 1 }
+                        if isDeleted { existing.deleted += 1 }
+                        buckets[bucketID] = existing
+                    } else {
+                        let mKey = MonthKey(year: year, month: month)
+                        let start: Date?
+                        if let cached = monthStartCache[mKey] {
+                            start = cached
+                        } else if let resolved = calendar.dateInterval(of: .month, for: createdAt)?.start {
+                            monthStartCache[mKey] = resolved
+                            start = resolved
+                        } else {
+                            start = nil
+                        }
+                        let keyString = start.map { String($0.timeIntervalSince1970) } ?? "unknown"
+                        buckets[bucketID] = MonthProgress(
+                            id: keyString,
+                            start: start,
+                            total: 1,
+                            decided: isDecided ? 1 : 0,
+                            later: isLater ? 1 : 0,
+                            deleted: isDeleted ? 1 : 0
+                        )
+                    }
+                    return
+                }
             }
-            buckets[key] = progress
+            var progress = unknownBucket ?? MonthProgress(id: "unknown", start: nil)
+            progress.total += 1
+            if isDecided { progress.decided += 1 }
+            if isLater { progress.later += 1 }
+            if isDeleted { progress.deleted += 1 }
+            unknownBucket = progress
         }
-        return buckets.values.sorted { ($0.start ?? .distantPast) > ($1.start ?? .distantPast) }
+
+        for photo in photos { ingest(photo) }
+        for photo in deletedExtras { ingest(photo) }
+
+        var result = Array(buckets.values)
+        if let unknownBucket { result.append(unknownBucket) }
+        return result.sorted { ($0.start ?? .distantPast) > ($1.start ?? .distantPast) }
     }
 }
 
@@ -145,35 +220,66 @@ struct ScopePreviewInput: Sendable {
     var pendingReviews: [PendingReview]
 
     func summarize(scope: PhotoScope, preset: RoundPreset, seed: UInt64,
-                   now: Date = Date(), calendar: Calendar = .current) -> ScopePreviewSummary? {
-        let excluded = protection.ids(for: source)
-        var items: [PhotoItem] = []
-        items.reserveCapacity(photos.count)
-        for photo in photos where !excluded.contains(photo.id) {
-            guard !Task.isCancelled else { return nil }
-            var item = places.applying(to: origins.applying(to: photo, source: source), source: source)
-            if source == .system {
-                item = contentIndex.applying(to: item)
-                if let record = localOriginals[item.id], record.modifiedAt == item.modifiedAt, record.isRecent {
-                    item.isOriginalAvailableLocally = record.available
-                }
-            }
-            items.append(item)
-        }
+                   now: Date = Date(), calendar: Calendar = .current, targetCount: Int = 20) -> ScopePreviewSummary? {
+        let catalog = PhotoCatalog(
+            photos: photos, source: source, protection: protection,
+            origins: origins, places: places, contentIndex: contentIndex,
+            localOriginals: localOriginals
+        )
+        guard let items = catalog.activePhotos(includeLocalOriginals: true, checkCancellation: true) else { return nil }
         var summary = ScopePreviewSummary()
         summary.libraryCount = items.count
         var boundary = scope
         boundary.category = .all
-        let candidates = items.filter { boundary.contains($0, groups: [], calendar: calendar) }
-        // Apply date/place/source constraints once, then count all categories.
-        // Group membership is indexed once instead of searching every group per photo.
-        for category in PhotoCategory.allCases where !category.isGroup {
-            guard !Task.isCancelled else { return nil }
-            let filter = PhotoScope(category: category)
-            summary.categoryCounts[category] = candidates.reduce(0) {
-                $0 + (filter.contains($1, groups: [], calendar: calendar) ? 1 : 0)
+        let dateBounds = PhotoScope.DateBounds(startDate: boundary.startDate, endDate: boundary.endDate, calendar: calendar)
+        let candidates = items.filter { boundary.contains($0, groups: [], dateBounds: dateBounds) }
+        if scope.hasPhotoInfo { summary.photoInfo = scope.photoInfoSummary(example: candidates.first) }
+        // Count all 16 non-group categories in one linear pass instead of 16 sweeps.
+        var allCount = 0, screenshots = 0, nonScreenshots = 0
+        var people = 0, noPeople = 0, pets = 0, food = 0, nature = 0, textDocs = 0, unclassified = 0
+        var portraits = 0, panoramas = 0, live = 0, videos = 0, recordings = 0, bursts = 0
+        for item in candidates {
+            allCount += 1
+            if item.isScreenshot { screenshots += 1 }
+            if item.isLive { live += 1 }
+            if item.isVideo {
+                videos += 1
+            } else {
+                if !item.isScreenshot { nonScreenshots += 1 }
+                if item.isPortrait == true { portraits += 1 }
+                if item.isPanorama == true { panoramas += 1 }
+                if item.personNames?.isEmpty == false || item.contentClassification?.hasPeople == true { people += 1 }
+                else if item.contentClassification != nil { noPeople += 1 }
+                if let cls = item.contentClassification {
+                    if cls.tags.contains(.pets) { pets += 1 }
+                    if cls.tags.contains(.food) { food += 1 }
+                    if cls.tags.contains(.nature) { nature += 1 }
+                    if cls.tags.contains(.text) { textDocs += 1 }
+                } else {
+                    unclassified += 1
+                }
             }
+            if item.isScreenRecording { recordings += 1 }
+            if item.burstID != nil { bursts += 1 }
         }
+        summary.categoryCounts = [
+            .all: allCount,
+            .screenshots: screenshots,
+            .nonScreenshots: nonScreenshots,
+            .people: people,
+            .noPeople: noPeople,
+            .pets: pets,
+            .food: food,
+            .nature: nature,
+            .textDocuments: textDocs,
+            .unclassified: unclassified,
+            .portraits: portraits,
+            .panoramas: panoramas,
+            .live: live,
+            .videos: videos,
+            .recordings: recordings,
+            .bursts: bursts
+        ]
         let allowed = Set(candidates.map(\.id))
         for category in [PhotoCategory.duplicates, .similar] {
             let kind: PhotoGroupKind = category == .duplicates ? .duplicate : .similar
@@ -182,17 +288,30 @@ struct ScopePreviewInput: Sendable {
             }
         }
         guard !Task.isCancelled else { return nil }
-        if preset == .custom {
-            summary.photoCount = scope.category.isGroup
-                ? scope.filtered(candidates, groups: groups, calendar: calendar).count
-                : summary.categoryCounts[scope.category, default: 0]
+        if preset == .custom && !scope.category.isGroup && pendingReviews.isEmpty {
+            // No decisions can carry over. Reuse the count without materializing
+            // a second copy of the matching photos in the common case.
+            summary.photoCount = summary.categoryCounts[scope.category, default: 0]
             summary.newCount = summary.photoCount
+            summary.swipeCount = summary.photoCount
         } else {
-            let handled = history.ids(for: source).union(pendingReviews.map { $0.photo.id })
-            let plan = RoundPlanner.plan(photos: items, groups: groups, scope: scope, preset: preset,
-                                         handled: handled, seed: seed, now: now, calendar: calendar)
-            summary.photoCount = plan.photoIDs.count
-            summary.newCount = plan.newCount
+            let selectedIDs: [String]
+            if preset == .custom {
+                // Date, place, camera and other boundaries already apply here.
+                let category = PhotoScope(category: scope.category)
+                selectedIDs = category.filtered(candidates, groups: groups, calendar: calendar).map(\.id)
+                summary.newCount = selectedIDs.count
+            } else {
+                let handled = history.ids(for: source).union(pendingReviews.map { $0.photo.id })
+                let plan = RoundPlanner.plan(photos: items, groups: groups, scope: scope, preset: preset,
+                                             handled: handled, seed: seed, now: now, calendar: calendar, viewed: history.recentViews(for: source), targetCount: targetCount)
+                selectedIDs = plan.photoIDs
+                summary.newCount = plan.newCount
+            }
+            let prefilled = RoundPlanner.initialDecisions(for: selectedIDs, category: scope.category, preset: preset,
+                                                         history: history, source: source, pendingReviews: pendingReviews)
+            summary.photoCount = selectedIDs.count
+            summary.swipeCount = selectedIDs.count - prefilled.count
         }
         summary.contentTotal = items.lazy.filter { !$0.isVideo }.count
         summary.contentRecognized = items.lazy.filter { !$0.isVideo && $0.contentClassification != nil }.count
@@ -201,15 +320,42 @@ struct ScopePreviewInput: Sendable {
 }
 
 struct ScopePreviewSummary: Equatable, Sendable {
+    var photoInfo: String?
     var categoryCounts: [PhotoCategory: Int] = [:]
     var libraryCount = 0
     var photoCount = 0
+    /// The number of cards the user can actually swipe, excluding earlier decisions.
+    var swipeCount = 0
     var newCount = 0
     var contentTotal = 0
     var contentRecognized = 0
 }
 
 enum RoundPlanner {
+    static let sizes = [10, 20, 50]
+
+    /// The picker and the installed queue must skip exactly the same cards. A
+    /// prior keep is only a reference in small rounds and similar-photo groups.
+    static func initialDecisions(for ids: [String], category: PhotoCategory, preset: RoundPreset,
+                                 history: OrganizeHistory, source: LibrarySource,
+                                 pendingReviews: [PendingReview]) -> [String: PhotoDecision] {
+        let carriesKeeps = preset != .custom || category == .similar
+        guard carriesKeeps || !pendingReviews.isEmpty else { return [:] }
+        var pending: [String: PhotoDecision] = [:]
+        for record in pendingReviews where record.source == source {
+            pending[record.photo.id] = record.intent
+        }
+        var decisions: [String: PhotoDecision] = [:]
+        for id in ids {
+            if let intent = pending[id] {
+                decisions[id] = intent
+            } else if carriesKeeps && history.record(id, source: source)?.status == .keep {
+                decisions[id] = .keep
+            }
+        }
+        return decisions
+    }
+
     static func monthScope(_ scope: PhotoScope, now: Date, calendar: Calendar = .current) -> PhotoScope {
         var result = scope
         if let interval = calendar.dateInterval(of: .month, for: now) {
@@ -222,7 +368,9 @@ enum RoundPlanner {
     /// The limit applies to new photos, never to group members. Boundaries imposed
     /// by the user remain authoritative; previously kept members are comparison context.
     static func plan(photos: [PhotoItem], groups: [PhotoGroup], scope: PhotoScope, preset: RoundPreset,
-                     handled: Set<String>, seed: UInt64, now: Date = Date(), calendar: Calendar = .current) -> RoundPlan {
+                     handled: Set<String>, seed: UInt64, now: Date = Date(), calendar: Calendar = .current,
+                     viewed: [String: Date] = [:], targetCount: Int = 20) -> RoundPlan {
+        let targetCount = sizes.contains(targetCount) ? targetCount : 20
         let scope = preset == .thisMonth ? monthScope(scope, now: now, calendar: calendar) : scope
         let candidates = scope.filtered(photos, groups: groups, calendar: calendar).enumerated().sorted {
             let left = $0.element.isOriginalAvailableLocally == true ? 0 : 1
@@ -231,11 +379,7 @@ enum RoundPlanner {
         }.map(\.element)
         let ids = candidates.map(\.id)
         let allowed = Set(ids)
-        let scopedGroups = groups.compactMap { original -> PhotoGroup? in
-            var group = original
-            group.memberIDs = group.memberIDs.filter(allowed.contains)
-            return group.memberIDs.count >= 2 ? group : nil
-        }
+        let scopedGroups = groups.compactMap { $0.restricted(to: allowed) }
         if preset == .custom {
             return RoundPlan(scope: scope, photoIDs: ids, groups: scopedGroups, newCount: ids.count)
         }
@@ -259,32 +403,65 @@ enum RoundPlanner {
             }
             if unit.contains(where: { !handled.contains($0) }) { units.append(unit) }
         }
-        if preset == .randomTwenty {
-            var generator = RoundRandomGenerator(state: seed)
-            units.shuffle(using: &generator)
-            let local = Set(candidates.filter { $0.isOriginalAvailableLocally == true }.map(\.id))
-            units = units.enumerated().sorted {
-                let left = $0.element.contains(where: local.contains) ? 0 : 1
-                let right = $1.element.contains(where: local.contains) ? 0 : 1
-                return left == right ? $0.offset < $1.offset : left < right
-            }.map(\.element)
-        }
         var selected: [String] = [], newCount = 0
-        for unit in units {
-            selected.append(contentsOf: unit)
-            newCount += unit.filter { !handled.contains($0) }.count
-            if preset == .randomTwenty && newCount >= 20 { break }
+        if preset == .randomTwenty {
+            let local = Set(candidates.filter { $0.isOriginalAvailableLocally == true }.map(\.id))
+            let positions = Dictionary(ids.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+            for unit in randomized(units, handled: handled, viewed: viewed, local: local, seed: seed, now: now, calendar: calendar, targetCount: targetCount) {
+                selected += unit.sorted { positions[$0, default: 0] < positions[$1, default: 0] }
+                newCount += unit.filter { !handled.contains($0) }.count
+                if newCount >= targetCount { break }
+            }
+        } else {
+            let included = Set(units.joined())
+            selected = ids.filter(included.contains)
+            newCount = selected.filter { !handled.contains($0) }.count
         }
         let selectedIDs = Set(selected)
-        // Keep the library's order within a group, while randomizing group order.
-        let positions = Dictionary(ids.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
-        if preset == .randomTwenty {
-            selected = units.prefix(while: { !$0.isEmpty && selectedIDs.contains($0[0]) })
-                .flatMap { $0.sorted { positions[$0, default: 0] < positions[$1, default: 0] } }
-        } else { selected = ids.filter(selectedIDs.contains) }
         return RoundPlan(scope: scope, photoIDs: selected,
                          groups: scopedGroups.filter { $0.memberIDs.allSatisfy(selectedIDs.contains) }, newCount: newCount)
     }
+
+    /// Randomize whole groups, then stably prefer groups that have local originals.
+    /// Seeds and whole-day ages give the preview and the started round the same order.
+    private static func randomized(_ candidates: [[String]], handled: Set<String>, viewed: [String: Date],
+                                   local: Set<String>, seed: UInt64, now: Date, calendar: Calendar, targetCount: Int) -> [[String]] {
+        var units = candidates
+        var generator = RoundRandomGenerator(state: seed)
+        if viewed.isEmpty {
+            units.shuffle(using: &generator)
+        } else {
+            // An exponential race samples intact groups without replacement.
+            // Use whole days so preview and launch agree for the same seed.
+            let today = calendar.startOfDay(for: now)
+            var ranked = units.map { unit in
+                let newIDs = unit.filter { !handled.contains($0) }
+                var weight = 0.0
+                var hasFreshMember = false
+                for id in newIDs {
+                    let days = viewed[id].map { calendar.dateComponents([.day], from: calendar.startOfDay(for: $0), to: today).day ?? 0 } ?? 14
+                    let age = min(14, max(0, days))
+                    weight += 0.25 + 0.75 * Double(age) / 14
+                    hasFreshMember = hasFreshMember || age >= 2
+                }
+                let draw = Double.random(in: Double.leastNormalMagnitude...1, using: &generator)
+                return (unit: unit, count: newIDs.count, fresh: hasFreshMember,
+                        priority: -log(draw) / (weight / Double(newIDs.count)))
+            }
+            let total = ranked.reduce(0) { $0 + $1.count }
+            if total <= targetCount && ranked.contains(where: { $0.fresh }) {
+                ranked.removeAll { !$0.fresh }
+            }
+            units = ranked.sorted { $0.priority < $1.priority }.map(\.unit)
+        }
+        var available: [[String]] = [], remaining: [[String]] = []
+        for unit in units {
+            if unit.contains(where: local.contains) { available.append(unit) }
+            else { remaining.append(unit) }
+        }
+        return available + remaining
+    }
+
 }
 
 private struct RoundRandomGenerator: RandomNumberGenerator {
@@ -295,5 +472,45 @@ private struct RoundRandomGenerator: RandomNumberGenerator {
         value = (value ^ (value >> 30)) &* 0xbf58476d1ce4e5b9
         value = (value ^ (value >> 27)) &* 0x94d049bb133111eb
         return value ^ (value >> 31)
+    }
+}
+
+
+struct SavedRound: Identifiable, Codable, Equatable, Sendable {
+    var id = UUID()
+    var source: LibrarySource
+    var title: String
+    var scope: PhotoScope
+    var preset: RoundPreset
+    var size: Int = 20
+    var anniversary = false
+}
+
+extension ScopePreviewInput {
+    /// Only inspect creation dates for historical tasks. Keep a fixed set of
+    /// IDs for the session rather than stretching its bounds across years.
+    func makeRound(_ request: SavedRound, seed: UInt64, now: Date, calendar: Calendar = .current) -> RoundPlan? {
+        guard request.source == source else { return nil }
+        let handled = history.ids(for: source).union(pendingReviews.map { $0.photo.id })
+        if request.anniversary {
+            let excluded = protection.ids(for: source).union(handled)
+            let today = calendar.dateComponents([.year,.month,.day], from: now)
+            var matches = [PhotoItem]()
+            for photo in photos {
+                if Task.isCancelled { return nil }
+                guard let date = photo.createdAt, date < now, !excluded.contains(photo.id) else { continue }
+                let day = calendar.dateComponents([.year,.month,.day], from: date)
+                if day.year != today.year && day.month == today.month && day.day == today.day { matches.append(photo) }
+            }
+            let ids = matches.sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }.map(\.id)
+            let allowed = Set(ids)
+            return RoundPlan(scope: PhotoScope(), photoIDs: ids, groups: groups.compactMap { $0.restricted(to: allowed) }, newCount: ids.count)
+        }
+        let catalog = PhotoCatalog(photos: photos, source: source, protection: protection, origins: origins,
+                                   places: places, contentIndex: contentIndex, localOriginals: localOriginals)
+        guard let items = catalog.activePhotos(includeLocalOriginals: true, checkCancellation: true) else { return nil }
+        return RoundPlanner.plan(photos: items, groups: groups, scope: request.scope, preset: request.preset,
+                                 handled: handled, seed: seed, now: now, calendar: calendar,
+                                 viewed: history.recentViews(for: source), targetCount: request.size)
     }
 }
