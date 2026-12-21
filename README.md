@@ -1,6 +1,6 @@
 # 图甄／Pixort — iOS 相册整理原型
 
-2026-12-20 商店更新 **0.56（20）已提交 App Store 审核，审核通过后自动发布。** 提审时线上版本为 0.55（19）。新增「高级功能 → 设备与来源 → 未归入相册」，修复跨天刷新并优化辅助大字号显示。[审核详情](https://appstoreconnect.apple.com/apps/6816000505/distribution/reviewsubmissions/details/0d4f7926-2d15-4d7e-9ce1-83dd64027514) · [发布记录](release/PUBLISH_STATUS.md)
+2026-12-21 **图甄 0.56（24）已提交 App Store 审核，审核通过后自动发布。** 本次更新采用蓝金色双镜头相机图标，支持连续归档、删除前对照和本轮精选。提审时在售版本为 0.55（19）。[审核详情](https://appstoreconnect.apple.com/apps/6816000505/distribution/reviewsubmissions/details/25f51788-743b-4df4-8dfd-c2bac431dcc4)
 
 **图甄，留下喜欢的。／Keep what you love.**
 
