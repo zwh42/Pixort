@@ -68,8 +68,9 @@ struct PhotoCatalog: Sendable {
     }
 }
 
-/// Precomputed Home dashboard snapshot invalidated only when `scopeRevision` or `source` changes,
-/// preventing 17k+ library rescans on every SwiftUI body evaluation.
+/// Precomputed Home dashboard snapshot. The store keeps it until one of the
+/// inputs below changes, preventing 17k+ library rescans on every SwiftUI body
+/// evaluation or background index update.
 struct HomeMetricsSnapshot: Equatable, Sendable {
     var months: [MonthProgress] = []
     var overview = OrganizeOverviewStats(

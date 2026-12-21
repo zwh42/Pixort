@@ -94,15 +94,45 @@ enum PhotoJoyInsights {
         // Prefer exact same month+day from prior years, then fall back to ±3 days window.
         var exactByYear: [Int: [PhotoItem]] = [:]
         var nearbyByYear: [Int: [PhotoItem]] = [:]
+        // Today's month and day in each earlier year, built at most once per year.
+        var anniversaries: [Int: Date] = [:]
+        let previousMonth = currentMonth == 1 ? 12 : currentMonth - 1
+        let nextMonth = currentMonth == 12 ? 1 : currentMonth + 1
+        // Whole days apart; an hour of daylight-saving drift cannot reach half a day.
+        func file(_ photo: PhotoItem, taken date: Date, inYear anniversaryYear: Int) {
+            guard anniversaryYear >= 1, anniversaryYear < currentYear else { return }
+            let anniversary: Date
+            if let known = anniversaries[anniversaryYear] { anniversary = known }
+            else {
+                guard let built = calendar.date(from: DateComponents(year: anniversaryYear, month: currentMonth, day: currentDay)) else { return }
+                anniversaries[anniversaryYear] = built
+                anniversary = built
+            }
+            let distance = Int((anniversary.timeIntervalSince(calendar.startOfDay(for: date)) / 86400).rounded())
+            guard abs(distance) <= 3 else { return }
+            if distance == 0 { exactByYear[anniversaryYear, default: []].append(photo) }
+            else { nearbyByYear[anniversaryYear, default: []].append(photo) }
+        }
 
         for photo in photos {
             guard !handled.contains(photo.id), let date = photo.createdAt else { continue }
             let comps = calendar.dateComponents([.year, .month, .day], from: date)
-            guard let year = comps.year, let month = comps.month, let day = comps.day, year < currentYear else { continue }
-            if month == currentMonth && day == currentDay {
-                exactByYear[year, default: []].append(photo)
-            } else if month == currentMonth && abs(day - currentDay) <= 3 {
-                nearbyByYear[year, default: []].append(photo)
+            guard let year = comps.year, let month = comps.month, let day = comps.day else { continue }
+            if month == currentMonth {
+                guard year < currentYear else { continue }
+                if day == currentDay {
+                    exactByYear[year, default: []].append(photo)
+                } else if abs(day - currentDay) <= 3 {
+                    nearbyByYear[year, default: []].append(photo)
+                }
+            } else if month == nextMonth, day <= 3 {
+                // The first days of the next month reach back to the end of this
+                // one. Across New Year they belong to the year before.
+                file(photo, taken: date, inYear: currentMonth == 12 ? year - 1 : year)
+            } else if month == previousMonth, day >= 25 {
+                // The last days of the previous month reach forward; across New Year
+                // they belong to the year after. Any other month is weeks away.
+                file(photo, taken: date, inYear: currentMonth == 1 ? year + 1 : year)
             }
         }
 

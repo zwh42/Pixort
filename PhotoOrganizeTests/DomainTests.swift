@@ -300,6 +300,62 @@ final class DomainTests: XCTestCase {
         XCTAssertNil(afterHandled)
     }
 
+    func testMemoryThrowbackWindowCrossesMonthAndYearBoundaries() {
+        func photo(_ id: String, _ year: Int, _ month: Int, _ day: Int, hour: Int = 12) -> PhotoItem {
+            var item = PhotoItem(id: id)
+            item.createdAt = date(year, month, day, hour: hour)
+            return item
+        }
+        // January 2 reaches back to New Year's Eve, which belongs to the anniversary year after it.
+        let newYear = PhotoJoyInsights.throwback(in: [
+            photo("eve", 2019, 12, 31, hour: 20), photo("day", 2020, 1, 3, hour: 8),
+            photo("too-far", 2019, 12, 27), photo("this-week", 2025, 12, 31)
+        ], handled: [], now: date(2026, 1, 2, hour: 9), calendar: utcCalendar)
+        XCTAssertEqual(newYear?.isExactDay, false)
+        XCTAssertEqual(newYear?.yearsAgo, 6)
+        XCTAssertEqual(newYear?.photos.map(\.id), ["eve", "day"])
+        XCTAssertEqual(newYear?.scope.startDate, date(2019, 12, 31))
+        XCTAssertEqual(newYear?.scope.endDate, date(2020, 1, 3))
+
+        // December 1 reaches back into the last days of November.
+        let monthEnd = PhotoJoyInsights.throwback(in: [
+            photo("late", 2020, 11, 29, hour: 23), photo("early", 2020, 12, 3, hour: 7),
+            photo("too-far", 2020, 11, 26)
+        ], handled: [], now: date(2026, 12, 1), calendar: utcCalendar)
+        XCTAssertEqual(monthEnd?.yearsAgo, 6)
+        XCTAssertEqual(monthEnd?.photos.map(\.id), ["late", "early"])
+
+        // Days just after a year end count for the year that ended, as same-month days do.
+        let yearEnd = PhotoJoyInsights.throwback(in: [photo("dec", 2025, 12, 28), photo("jan", 2026, 1, 2)],
+                                                 handled: [], now: date(2026, 12, 30), calendar: utcCalendar)
+        XCTAssertEqual(yearEnd?.yearsAgo, 1)
+        XCTAssertEqual(yearEnd?.photos.map(\.id), ["dec", "jan"])
+
+        // February 26 is three days before March 1 only when February has 28 days.
+        let february = PhotoJoyInsights.throwback(in: [photo("feb", 2019, 2, 26), photo("mar", 2019, 3, 3)],
+                                                  handled: [], now: date(2026, 3, 1), calendar: utcCalendar)
+        XCTAssertEqual(february?.photos.map(\.id), ["feb", "mar"])
+        let leapFebruary = PhotoJoyInsights.throwback(in: [photo("feb", 2020, 2, 26), photo("mar", 2020, 3, 3)],
+                                                      handled: [], now: date(2026, 3, 1), calendar: utcCalendar)
+        XCTAssertNil(leapFebruary, "Four days apart; each photo is alone in its year")
+    }
+
+    func testCameraRecordsOfDepartedAssetsAreForgottenWhileLabelsStay() {
+        var index = PhotoOriginIndex()
+        var a = PhotoItem(id: "a")
+        a.modifiedAt = Date(timeIntervalSince1970: 5)
+        let b = PhotoItem(id: "b")
+        index.record(CameraMetadata(status: .noMetadata), for: a, source: .system)
+        index.record(CameraMetadata(status: .noMetadata), for: b, source: .demo)
+        index.labels["system:a"] = [.wechat]
+        index.retainCameras(for: [b], source: .system)
+        XCTAssertNil(index.camera(for: a, source: .system), "A read cache must not outlive its asset")
+        XCTAssertNotNil(index.camera(for: b, source: .demo), "Another source is not pruned")
+        XCTAssertEqual(index.labels["system:a"], [.wechat], "Labels are the user's, not a cache")
+        index.retainCameras(for: [], source: .system)
+        XCTAssertNotNil(index.camera(for: b, source: .demo))
+    }
+
     func testSwipeWindowSkipsDecidedPhotosAndStopsAtThreeUpcomingCards() {
         var task = session(["a", "b", "c", "d", "e", "f", "g", "h"])
         task.setDecision(.keep, for: ["a"])

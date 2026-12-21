@@ -124,9 +124,10 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
 
         let resources = self.resources ?? PhotoKitAnalysisResources(items: items)
         let itemByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let assetSignatures = PhotoAnalysisRecord.signatures(for: items)
 
         // Bulk-load compact index plus any standalone mid-batch per-asset checkpoints.
-        let loaded = cache.loadState(for: items)
+        let loaded = cache.loadState(for: items, signatures: assetSignatures)
         guard !Task.isCancelled else {
             return AnalysisResult(groups: [], analyzedCount: 0, unavailableCount: 0)
         }
@@ -176,7 +177,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
         // Partition into temporally independent (<= 2h) blocks ordered newest-first,
         // keeping items inside each block strictly ascending so similarity clustering is
         // mathematically identical to a full chronological scan.
-        let blocks = partitionBlocksNewestFirst(items)
+        let blocks = partitionBlocksNewestFirst(items, signatures: assetSignatures)
         var hashes: [String: [String]] = [:]
         var allClusters: [[String]] = []
         var processed = 0
@@ -709,7 +710,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
         return components
     }
 
-    private func partitionBlocksNewestFirst(_ sortedAscending: [PhotoItem]) -> [TimeBlock] {
+    private func partitionBlocksNewestFirst(_ sortedAscending: [PhotoItem], signatures: [String: String]) -> [TimeBlock] {
         var datedBlocks: [[PhotoItem]] = []
         var undated: [PhotoItem] = []
         var current: [PhotoItem] = []
@@ -735,14 +736,14 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
         var result: [TimeBlock] = []
         result.reserveCapacity(datedBlocks.count + max(1, undated.count / batchTargetSize))
         for blockItems in datedBlocks.reversed() {
-            result.append(TimeBlock(items: blockItems, signature: blockSignature(for: blockItems)))
+            result.append(TimeBlock(items: blockItems, signature: blockSignature(for: blockItems, signatures: signatures)))
         }
         if !undated.isEmpty {
             var start = 0
             while start < undated.count {
                 let end = min(undated.count, start + batchTargetSize)
                 let slice = Array(undated[start..<end])
-                result.append(TimeBlock(items: slice, signature: blockSignature(for: slice)))
+                result.append(TimeBlock(items: slice, signature: blockSignature(for: slice, signatures: signatures)))
                 start = end
             }
         }
@@ -766,14 +767,14 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
         return batches
     }
 
-    private func blockSignature(for items: [PhotoItem]) -> String {
+    private func blockSignature(for items: [PhotoItem], signatures: [String: String]) -> String {
         var hasher = SHA256()
         hasher.update(data: Data("sim-block-v2\n".utf8))
         for item in items {
-            hasher.update(data: Data(PhotoAnalysisRecord.signature(for: item).utf8))
-            hasher.update(data: Data("\n".utf8))
+            hasher.update(data: Data((signatures[item.id] ?? PhotoAnalysisRecord.signature(for: item)).utf8))
+            hasher.update(data: Data([0x0A]))
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return hasher.finalize().hexEncoded
     }
 
     private func buildGroups(hashes: [String: [String]], clusters: [[String]], itemByID: [String: PhotoItem]) -> [PhotoGroup] {
@@ -791,8 +792,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
         for cluster in clusters {
             let ids = Array(Set(cluster)).filter { !exactMembers.contains($0) }
             guard ids.count > 1 else { continue }
-            let key = SHA256.hash(data: Data(ids.sorted().joined(separator: "\n").utf8))
-                .map { String(format: "%02x", $0) }.joined()
+            let key = SHA256.hash(data: Data(ids.sorted().joined(separator: "\n").utf8)).hexEncoded
             guard seenSimilarKeys.insert(key).inserted else { continue }
             groups.append(makeGroup(ids, kind: .similar, id: "similar-" + key, items: itemByID))
         }
@@ -1281,7 +1281,7 @@ private final class PhotoContentDigest: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard byteCount > 0 else { return nil }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return hasher.finalize().hexEncoded
     }
 }
 

@@ -26,6 +26,8 @@ struct PhotoAnalysisRecord: Codable, Sendable {
     /// of iCloud-only assets on every offline/metered relaunch.
     var cloudCheckedAt: Date? = nil
 
+    static let signaturePrefix = "asset-cache-v1-"
+
     init(item: PhotoItem) { signature = Self.signature(for: item) }
 
     var isFullyCheckedForLocalPass: Bool {
@@ -36,7 +38,22 @@ struct PhotoAnalysisRecord: Codable, Sendable {
         var input = item
         // Favorites affect the keeper suggestion, not the bytes or Vision feature.
         input.isFavorite = false
-        return "asset-cache-v1-" + PhotoAnalysisSnapshot.signature(for: [input], assetOnly: true)
+        return signaturePrefix + PhotoAnalysisSnapshot.signature(for: [input], assetOnly: true)
+    }
+
+    /// The same value as `signature(for:)` for each item. A scan needs every
+    /// asset's signature twice, to validate its record and to identify its block.
+    static func signatures(for items: [PhotoItem]) -> [String: String] {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        var result: [String: String] = [:]
+        result.reserveCapacity(items.count)
+        for item in items {
+            var input = item
+            input.isFavorite = false
+            result[item.id] = signaturePrefix + PhotoAnalysisSnapshot.assetSignature(for: input, encoder: encoder)
+        }
+        return result
     }
 }
 
@@ -91,7 +108,8 @@ struct PhotoAnalysisCache: Sendable {
     /// Load all valid cached asset records and similarity block clusters in one pass.
     /// Per-asset checkpoint files take precedence over the compact index because they
     /// may have been written just before an unexpected termination.
-    func loadState(for items: [PhotoItem]) -> LoadedState {
+    /// `signatures` are the caller's precomputed `PhotoAnalysisRecord.signatures(for:)`.
+    func loadState(for items: [PhotoItem], signatures: [String: String]? = nil) -> LoadedState {
         let compact = readCompactIndex()
         let baseRecords = compact?.records ?? [:]
         let baseBlocks = compact?.blocks ?? [:]
@@ -113,7 +131,7 @@ struct PhotoAnalysisCache: Sendable {
         for item in items {
             if Task.isCancelled { break }
             itemIDs.insert(item.id)
-            let expectedSignature = PhotoAnalysisRecord.signature(for: item)
+            let expectedSignature = signatures?[item.id] ?? PhotoAnalysisRecord.signature(for: item)
             let fileName = perAssetFileName(for: item.id)
             if perAssetFiles.contains(fileName),
                let data = try? Data(contentsOf: directory.appendingPathComponent(fileName)),
@@ -145,11 +163,15 @@ struct PhotoAnalysisCache: Sendable {
         for (id, record) in records { merged[id] = record }
         let payload = CompactIndex(records: merged, blocks: blocks)
         guard writeBinaryPlist(payload, to: indexURL) else { return }
+        Self.writeLibraryMarker(Self.indexedIDs(records.keys, blocks: blocks.values), to: libraryMarkerURL)
         for id in prunePerAssetIDs {
             try? FileManager.default.removeItem(at: url(for: id))
         }
     }
 
+    /// Per-asset checkpoints are pruned on every call. The compact index is only
+    /// decoded once an asset has disappeared: that is the sole way it goes stale,
+    /// and for a large library it is tens of megabytes of feature prints.
     func retainOnly(_ ids: Set<String>) {
         let names = Set(ids.map(perAssetFileName(for:)))
         if let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
@@ -159,6 +181,8 @@ struct PhotoAnalysisCache: Sendable {
                 try? FileManager.default.removeItem(at: file)
             }
         }
+        let present = Self.fingerprints(ids)
+        if let recorded = try? Data(contentsOf: libraryMarkerURL), Self.isSubset(recorded, of: present) { return }
         if var compact = readCompactIndex() {
             let beforeRecords = compact.records.count
             let beforeBlocks = compact.blocks.count
@@ -169,7 +193,43 @@ struct PhotoAnalysisCache: Sendable {
             if compact.records.count != beforeRecords || compact.blocks.count != beforeBlocks {
                 _ = writeBinaryPlist(compact, to: indexURL)
             }
+            Self.writeLibraryMarker(Self.indexedIDs(compact.records.keys, blocks: compact.blocks.values), to: libraryMarkerURL)
         }
+    }
+
+    // MARK: - Staleness marker
+
+    /// Which assets the compact index describes, as sorted 64-bit fingerprints.
+    private var libraryMarkerURL: URL { directory.appendingPathComponent("library-ids.bin") }
+
+    private static func indexedIDs<S: Sequence, B: Sequence>(_ records: S, blocks: B) -> Set<String>
+    where S.Element == String, B.Element == PhotoSimilarityBlockCache {
+        var ids = Set(records)
+        for block in blocks { ids.formUnion(block.clusters.joined()) }
+        return ids
+    }
+
+    private static func fingerprints(_ ids: Set<String>) -> [UInt64] {
+        ids.map { id in
+            SHA256.hash(data: Data(id.utf8)).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }
+        }.sorted()
+    }
+
+    private static func writeLibraryMarker(_ ids: Set<String>, to url: URL) {
+        let data = fingerprints(ids).withUnsafeBytes { Data($0) }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// True when no recorded fingerprint is missing. A fingerprint collision can
+    /// only keep one already inert record on disk for longer.
+    private static func isSubset(_ recorded: Data, of present: [UInt64]) -> Bool {
+        let values: [UInt64]? = recorded.withUnsafeBytes { raw in
+            guard raw.count % MemoryLayout<UInt64>.size == 0 else { return nil }
+            return stride(from: 0, to: raw.count, by: MemoryLayout<UInt64>.size)
+                .map { raw.loadUnaligned(fromByteOffset: $0, as: UInt64.self) }
+        }
+        guard let values else { return false }
+        return Set(values).isSubset(of: present)
     }
 
     private func readPerAsset(for item: PhotoItem) -> PhotoAnalysisRecord? {
@@ -221,7 +281,7 @@ struct PhotoAnalysisCache: Sendable {
     }
 
     private func perAssetFileName(for id: String) -> String {
-        SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined() + ".plist"
+        SHA256.hash(data: Data(id.utf8)).hexEncoded + ".plist"
     }
 
     private func url(for id: String) -> URL {

@@ -12,6 +12,9 @@ struct ScopeView: View {
     @State private var targetCount: Int
     @State private var naming = false
     @State private var name = ""
+    // Captured when the sheet is requested. Reading the whole scope here on
+    // every evaluation re-enriched the library while the sheet was open.
+    @State private var taggingPhotos: [PhotoItem] = []
     @State private var starting = false
     @State private var preset: RoundPreset
     @State private var preview = AsyncDerivedState<ScopePreviewSelection, ScopePreviewSummary>()
@@ -126,7 +129,7 @@ struct ScopeView: View {
             case .info: NavigationStack { PhotoInfoView(scope: $scope) }
             case .location: LocationScopeView(scope: $scope)
             case .origins: SourceFiltersView(scope: $scope)
-            case .tagging: SourceTaggingView(photos: store.items(in: scope))
+            case .tagging: SourceTaggingView(photos: taggingPhotos)
             }
         }
         .confirmationDialog(L("开始新的整理？"), isPresented: $replacing, titleVisibility: .visible) {
@@ -340,7 +343,7 @@ struct ScopeView: View {
                 Spacer()
                 Text(String(store.protection.ids(for: store.source).count)).foregroundStyle(KachaPalette.secondary)
             }.accessibilityIdentifier("home.protected")
-            Button { sheet = .tagging } label: {
+            Button { taggingPhotos = store.items(in: scope); sheet = .tagging } label: {
                 Label(L("批量标记来源"), systemImage: "tag")
             }.disabled((summary?.photoCount ?? 0) == 0).accessibilityIdentifier("scope.tagging")
         } header: { KachaSectionTitle(title: L("我的整理记录")) }

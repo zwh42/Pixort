@@ -143,6 +143,8 @@ private struct MonthHistoryView: View {
 
     var body: some View {
         let current = currentMonth
+        // One pass per evaluation: the list below used to filter the whole history twice.
+        let records = self.records
         let startEnabled = current.unreviewed > 0 && !store.loading && !starting
         List {
             Group {
@@ -163,11 +165,12 @@ private struct MonthHistoryView: View {
                 Section(L("已保存的决定")) {
                     if records.isEmpty { Text(L("这个月还没有决定记录")).foregroundStyle(KachaPalette.secondary) }
                     ForEach(records) { record in
+                        let photo = store.photo(record.photo.id)
                         (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
                          : AnyLayout(HStackLayout(spacing: 12))) {
-                            if let photo = store.photo(record.photo.id) {
+                            if let photo {
                                 Button { detail = photo } label: {
-                                    PhotoImage(photo: photo).frame(width: 60, height: 60)
+                                    PhotoImage(photo: photo, thumbnailSize: 180).frame(width: 60, height: 60)
                                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                         .overlay {
                                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -187,7 +190,7 @@ private struct MonthHistoryView: View {
                                 Text(LDate(record.photo.createdAt ?? record.updatedAt)).font(.caption).foregroundStyle(KachaPalette.secondary)
                             }
                             Spacer(minLength: 0)
-                            if store.photo(record.photo.id) != nil && (record.status == .keep || record.status == .deleted) {
+                            if photo != nil && (record.status == .keep || record.status == .deleted) {
                                 Button(L("重新整理")) { revisiting = record }
                                     .buttonStyle(.borderless).font(.subheadline.weight(.medium)).frame(minHeight: 44)
                                     .accessibilityIdentifier("history.revisit.\(record.photo.id)")

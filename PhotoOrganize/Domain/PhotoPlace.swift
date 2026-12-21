@@ -7,14 +7,19 @@ struct PlaceName: Codable, Hashable, Sendable {
     var englishName: String?
     var title: String { AppLanguage.shared.code == "en" ? englishName ?? name : name }
     var aliases: [String] { [name, englishName].compactMap { $0 } }
+    // Identity is rebuilt for every photo on every scope pass.
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+    // The bundled and Apple names commonly differ only by an administrative suffix.
+    private static let regionNames = ["内蒙古自治区": "内蒙古", "广西壮族自治区": "广西", "宁夏回族自治区": "宁夏",
+                                      "新疆维吾尔自治区": "新疆", "西藏自治区": "西藏", "香港特别行政区": "香港", "澳门特别行政区": "澳门"]
+    fileprivate static func folded(_ value: String) -> String {
+        value.precomposedStringWithCanonicalMapping
+            .folding(options: [.caseInsensitive, .widthInsensitive], locale: posixLocale)
+    }
     var identity: String {
-        var value = name.precomposedStringWithCanonicalMapping
-            .folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-        // The bundled and Apple names commonly differ only by an administrative suffix.
+        var value = Self.folded(name)
         if level == .region {
-            let regions = ["内蒙古自治区": "内蒙古", "广西壮族自治区": "广西", "宁夏回族自治区": "宁夏",
-                           "新疆维吾尔自治区": "新疆", "西藏自治区": "西藏", "香港特别行政区": "香港", "澳门特别行政区": "澳门"]
-            value = regions[value] ?? value
+            value = Self.regionNames[value] ?? value
             if value.hasSuffix("省") || value.hasSuffix("市") { value.removeLast() }
         } else if level == .city, value.hasSuffix("市") { value.removeLast() }
         return value
@@ -37,14 +42,18 @@ struct PhotoPlace: Codable, Hashable, Sendable {
             return (parent.joined(separator: "|"), name, names.prefix(index).map(\.title).joined(separator: " · "))
         }
     }
+    /// Checked for every photo of a location-filtered scope. It walks the parent
+    /// chain itself and stops at the first match, so the display titles and
+    /// contexts of `paths` are never built here.
     func matchesSelection(_ id: String) -> Bool {
-        if paths.contains(where: { $0.id == id }) { return true }
-        // Existing snapshots used the full returned names in selection IDs.
-        var parent: [String] = []
+        var current: [String] = []
+        var legacy: [String] = []
         for name in names {
-            parent.append(name.level.rawValue + ":" + name.name.precomposedStringWithCanonicalMapping
-                .folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX")))
-            if parent.joined(separator: "|") == id { return true }
+            current.append(name.level.rawValue + ":" + name.identity)
+            if current.joined(separator: "|") == id { return true }
+            // Existing snapshots used the full returned names in selection IDs.
+            legacy.append(name.level.rawValue + ":" + PlaceName.folded(name.name))
+            if legacy.joined(separator: "|") == id { return true }
         }
         return false
     }
@@ -170,7 +179,7 @@ struct LocationScopePreviewInput: Sendable {
         let candidates = base.filtered(items, groups: groups, calendar: calendar)
         guard !Task.isCancelled else { return nil }
         let identified = candidates.reduce(0) { $0 + ($1.place?.isIdentified == true ? 1 : 0) }
-        let hasPending = source == .system && !places.pending(in: candidates, limit: 1).isEmpty
+        let hasPending = source == .system && places.hasPending(in: candidates)
         let suggestions = PlaceSuggestion.make(candidates: candidates, query: draft.query, scope: base, groups: groups)
         guard !Task.isCancelled else { return nil }
         let matchingCount: Int
@@ -201,8 +210,8 @@ struct LocationScopePreviewSummary: Equatable, Sendable {
     var matchingCount = 0
 }
 
-struct PhotoPlaceIndex: Codable, Sendable {
-    struct Record: Codable, Sendable {
+struct PhotoPlaceIndex: Codable, Equatable, Sendable {
+    struct Record: Codable, Equatable, Sendable {
         var place: PhotoPlace
         var updatedAt: Date
         var version = 1
@@ -215,7 +224,9 @@ struct PhotoPlaceIndex: Codable, Sendable {
         return String(lat == 0 ? 0 : lat) + "," + String(lon == 0 ? 0 : lon)
     }
     func applying(to photo: PhotoItem, source: LibrarySource) -> PhotoItem {
-        guard source == .system else { return photo }
+        // Nothing to enrich before the first lookup: formatting the coordinate
+        // key costs more than the lookups below it.
+        guard source == .system, !records.isEmpty else { return photo }
         var result = photo
         if let key = Self.coordinateKey(photo), let record = records[key], record.version == 1, record.place.isIdentified {
             // Keep a useful online result (including old selection paths), but don't hide local province/city coverage with an empty or country-only result.
@@ -241,5 +252,15 @@ struct PhotoPlaceIndex: Codable, Sendable {
         }
             .sorted { grouped[$0]!.count == grouped[$1]!.count ? $0 < $1 : grouped[$0]!.count > grouped[$1]!.count }
             .prefix(limit).compactMap { grouped[$0]?.first }
+    }
+    /// The same pending test as `pending(in:limit:)`, answered at the first
+    /// coordinate instead of grouping and ranking the whole library.
+    func hasPending(in photos: [PhotoItem]) -> Bool {
+        for photo in photos {
+            guard let key = Self.coordinateKey(photo) else { continue }
+            guard let record = records[key], record.version == 1 else { return true }
+            if !record.place.isIdentified && Date().timeIntervalSince(record.updatedAt) >= 86400 { return true }
+        }
+        return false
     }
 }

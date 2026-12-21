@@ -326,13 +326,31 @@ private actor ContentStoreFixture: PhotoContentAnalyzing {
 
 import ImageIO
 import CoreText
+import Vision
 
 final class VisionContentDetectorTests: XCTestCase {
+    #if targetEnvironment(simulator)
+    /// Some Simulator runtimes ship a classification model whose output does not
+    /// depend on the input (the same leading labels for every photo). Probe that
+    /// behaviour instead of hard-coding OS versions.
+    private func hasInputIndependentClassifier() throws -> Bool {
+        func leadingLabels(_ name: String) throws -> [String] {
+            let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "png"))
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            let cgImage = try XCTUnwrap(VisionContentDetector.normalized(try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))))
+            let request = VNClassifyImageRequest(); request.revision = VNClassifyImageRequestRevision2
+            try VisionContentDetector.configure([request])
+            try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
+            return (request.results ?? []).prefix(5).map(\.identifier)
+        }
+        return try leadingLabels("astronaut") == leadingLabels("coffee")
+    }
+    #endif
+
     func testProductionDetectorOnPublicPersonCatDrinkAndLandscapeFixtures() async throws {
         #if targetEnvironment(simulator)
-        let os = ProcessInfo.processInfo.operatingSystemVersion
-        if os.majorVersion == 26 && os.minorVersion == 5 {
-            throw XCTSkip("This iOS 26.5 Simulator's classification model produces near-identical labels for different images; production detector is also tested natively on macOS")
+        if try hasInputIndependentClassifier() {
+            throw XCTSkip("This Simulator runtime's classification model returns the same labels for different images; the production detector is also tested natively on macOS")
         }
         #endif
         #if SWIFT_PACKAGE

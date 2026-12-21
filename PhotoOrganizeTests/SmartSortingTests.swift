@@ -2,6 +2,39 @@ import XCTest
 @testable import PhotoOrganize
 
 final class SmartSortingTests: XCTestCase {
+    func testRenameProtectsLabelsAndOnlyTouchesTheChosenLibrary() throws {
+        var index = PhotoOriginIndex()
+        let box = CGRect(x: 0.2, y: 0.2, width: 0.3, height: 0.4)
+        let original = PersonMark(name: "Ann", bounds: box, modifiedAt: Date())
+        let other = PersonMark(name: "Jo")
+        index.setMarks([original, other], id: "a", source: .demo)
+        index.setMarks([original], id: "a", source: .system)
+        let edit = PersonRename(source: .demo, original: "Ann", counts: index.personCounts(in: .demo))
+        for invalid in [" Ann ", "  ", " Jo ", "jO", "Ｊｏ", String(repeating: "x", count: 51)] {
+            XCTAssertFalse(index.renamePerson(edit, to: invalid, source: .demo))
+        }
+        XCTAssertFalse(index.renamePerson(edit, to: "Annie", source: .system))
+        XCTAssertTrue(index.renamePerson(edit, to: " ANN ", source: .demo))
+        let result = index.marks(for: "a", source: .demo)
+        XCTAssertEqual(result.map(\.name), ["ANN", "Jo"])
+        XCTAssertEqual(result.first?.id, original.id)
+        XCTAssertEqual(result.first?.bounds, box)
+        XCTAssertEqual(result.first?.modifiedAt, original.modifiedAt)
+        XCTAssertEqual(index.people(in: .system), ["Ann"])
+        XCTAssertFalse(index.renamePerson(edit, to: "Annie", source: .demo))
+    }
+
+    func testPartialReviewCountsOnlyRemainingRemovalRequests() {
+        let rows = [
+            PendingReview(source: .demo, photo: PhotoItem(id: "a"), intent: .delete, reason: .offline),
+            PendingReview(source: .demo, photo: PhotoItem(id: "b"), intent: .delete, reason: .inaccessible),
+            PendingReview(source: .demo, photo: PhotoItem(id: "c"), intent: .later, reason: .marked)
+        ]
+        XCTAssertEqual(ReviewSelection.remainingCount(rows, submitting: ["a"]), 1)
+        XCTAssertEqual(ReviewSelection.remainingCount(rows, submitting: ["a", "b"]), 0)
+        XCTAssertEqual(ReviewSelection.remainingCount(rows, submitting: []), 2)
+    }
+
     func testEditsAndMembershipInvalidateCorrectionsButFavoritesDoNot() throws {
         let group = PhotoGroup(id: "g", kind: .similar, memberIDs: ["a","b"], suggestedKeepID: "a", reason: "")
         var items = ["a": PhotoItem(id: "a"), "b": PhotoItem(id: "b")]
@@ -17,6 +50,40 @@ final class SmartSortingTests: XCTestCase {
         XCTAssertFalse(index.hides(changed, source: .system, items: items))
         items["a"]?.modifiedAt = Date()
         XCTAssertFalse(index.hides(group, source: .system, items: items))
+    }
+
+    func testCorrectionsAcceptCachedSignaturesAndBatchSignaturesMatchIndividualOnes() {
+        let group = PhotoGroup(id: "g", kind: .similar, memberIDs: ["a", "b"], suggestedKeepID: "a", reason: "")
+        var items = ["a": PhotoItem(id: "a", createdAt: Date(timeIntervalSince1970: 10)), "b": PhotoItem(id: "b")]
+        var corrections = SimilarityCorrections()
+        corrections.dismiss(group, source: .system, items: items)
+        var cache = PhotoSignatureCache()
+        func isHidden() -> Bool {
+            corrections.hides(group, source: .system) { id in items[id].map { cache.signature(for: $0) } }
+        }
+        XCTAssertTrue(isHidden())
+        items["a"]?.isFavorite = true
+        XCTAssertTrue(isHidden(), "A favorite change is not an edit")
+        items["a"]?.modifiedAt = Date(timeIntervalSince1970: 20)
+        XCTAssertFalse(isHidden(), "An edited member makes the comparison useful again")
+        items["b"] = nil
+        XCTAssertFalse(isHidden(), "A removed member is never hidden")
+
+        let edited = items["a"]!
+        XCTAssertEqual(cache.signature(for: edited), PhotoAnalysisRecord.signature(for: edited))
+        var detached = PhotoSignatureCache()
+        _ = detached.signature(for: PhotoItem(id: "c"))
+        cache.merge(detached)
+        XCTAssertEqual(cache.signature(for: edited), PhotoAnalysisRecord.signature(for: edited),
+                       "A merged pass must not replace a newer entry")
+
+        let library = [edited, PhotoItem(id: "b", pixelWidth: 100), PhotoItem(id: "c", isLive: true)]
+        let batch = PhotoAnalysisRecord.signatures(for: library)
+        XCTAssertEqual(Set(batch.keys), Set(library.map(\.id)))
+        for item in library { XCTAssertEqual(batch[item.id], PhotoAnalysisRecord.signature(for: item), item.id) }
+
+        let bytes: [UInt8] = [0x00, 0x0f, 0x10, 0xa5, 0xff]
+        XCTAssertEqual(bytes.hexEncoded, bytes.map { String(format: "%02x", $0) }.joined())
     }
 }
 
@@ -205,6 +272,46 @@ private actor BurstFixture: PhotoAnalysisResources {
         XCTAssertEqual(store.session?.decisions.count, 0)
     }
 
+    func testRenamePersistsAcrossPinnedAndActiveScopesWithoutMovingCards() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("state.json")
+        let store = AppStore(snapshotURL: url, startServices: false)
+        store.switchToDemo()
+        for id in ["demo-1", "demo-2"] {
+            XCTAssertTrue(store.markPerson("Ann", photo: try XCTUnwrap(store.photo(id)), bounds: nil))
+        }
+        let scope = PhotoScope(personName: "Ann")
+        let pin = SavedRound(source: .demo, title: "Trip", scope: scope, preset: .custom)
+        XCTAssertTrue(store.toggleSavedRound(pin))
+        XCTAssertTrue(store.startSession(scope: scope))
+        store.decide(.later, ids: ["demo-1"])
+        let before = try XCTUnwrap(store.session)
+        let edit = PersonRename(source: .demo, original: "Ann", counts: store.origins.personCounts(in: .demo))
+        XCTAssertEqual(edit.counts["Ann"], 2)
+        XCTAssertTrue(store.renamePerson(edit, to: " Annie "))
+        let restored = AppStore(snapshotURL: url, startServices: false)
+        XCTAssertEqual(restored.savedRounds.first?.scope.personName, "Annie")
+        XCTAssertEqual(restored.savedRounds.first?.title, "Trip")
+        XCTAssertEqual(restored.savedRounds.first?.id, pin.id)
+        XCTAssertEqual(restored.session?.scope.personName, "Annie")
+        XCTAssertEqual(restored.session?.photoIDs, before.photoIDs)
+        XCTAssertEqual(restored.session?.decisions, before.decisions)
+        XCTAssertEqual(restored.session?.undoHistory.count, before.undoHistory.count)
+        XCTAssertEqual(restored.pendingReviews.map { $0.photo.id }, ["demo-1"])
+        XCTAssertEqual(restored.items(in: PhotoScope(personName: "Annie")).count, 2)
+        XCTAssertTrue(restored.items(in: scope).isEmpty)
+
+        // Inject a failed write to the temporary snapshot, not the real library.
+        let secondEdit = PersonRename(source: .demo, original: "Annie", counts: restored.origins.personCounts(in: .demo))
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        XCTAssertFalse(restored.renamePerson(secondEdit, to: "Anne"))
+        XCTAssertEqual(restored.origins.people(in: .demo), ["Annie"])
+        XCTAssertEqual(restored.session?.scope.personName, "Annie")
+        XCTAssertEqual(restored.savedRounds.first?.scope.personName, "Annie")
+    }
+
     func testMarkFilterRelaunchAndRestore() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -246,6 +353,10 @@ extension SmartDeviceTests {
         XCTAssertEqual(ids.count, 2)
         let first = try await store.filePhotos([ids[0]], target: nil, name: "  Travel  ")
         XCTAssertEqual(first.album.name, "Travel")
+        let counts = await store.filingCounts(for: ids + ids)
+        XCTAssertEqual(counts?[first.album.id], 1)
+        let unknown = await store.filingCounts(for: ids + ["missing"])
+        XCTAssertNil(unknown)
         let batch = try await store.filePhotos(ids + ids, target: first.album)
         XCTAssertEqual(batch.ids, [ids[1]])
         do { try await store.undoAlbum(first); XCTFail("stale receipt") } catch {}

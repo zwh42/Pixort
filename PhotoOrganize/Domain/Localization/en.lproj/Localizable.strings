@@ -864,3 +864,15 @@
 "跳过已处理项目，成组照片可能超出目标张数。只整理筛选范围内的照片。" = "Skips previous choices. Groups can exceed the batch size. Your filters still apply.";
 "选择推荐 %@ 张" = "Select Picks · %@";
 "历年今天没有待整理的照片。" = "No photos left to sort from this day in previous years.";
+"重命名「%@」" = "Rename “%@”";
+"重命名人物" = "Rename Person";
+"这个名字已有人使用，请换一个昵称。" = "This name is already in use. Choose a different nickname.";
+"名字最多 50 个字符。" = "Use up to 50 characters.";
+"改名未保存，请重新打开人物列表后再试。" = "Couldn’t save the name. Reopen the people list and try again.";
+"将更新「%@」的 %@ 处标记和相关筛选。不会修改系统相册。" = "This updates tags for “%@” (%@) and related filters in Pixort only.";
+"待删清单中另有 %@ 项，本次不处理。" = "This leaves %@ items on the removal list.";
+"已全部在「%@」中" = "Already in “%@”";
+"「%@」新增 %@ 项，另有 %@ 项已在相册中" = "“%@” · %@ added · %@ already here";
+"已全部加入" = "All already in this album";
+"已有 %@ 项，将新增 %@ 项" = "%@ already here · %@ to add";
+"系统会再次确认。开启 iCloud 照片后，删除会同步到其他设备。" = "iOS will ask again. With iCloud Photos on, deletions sync to your other devices.";

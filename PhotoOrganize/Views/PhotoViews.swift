@@ -490,21 +490,31 @@ struct PhotoDetailView: View {
         liveLoading = true
         status = nil
         liveTask = Task { @MainActor in
+            defer {
+                // A released or cancelled request must never leave the button spinning.
+                if liveRequest == token { liveLoading = false; liveTask = nil }
+            }
             if photo.isLive {
                 let result = await store.library.livePhoto(for: requestedPhotoID, allowNetwork: allowNetwork)
-                guard !Task.isCancelled, liveRequest == token, store.library.canAccess(requestedPhotoID) else { return }
+                guard !Task.isCancelled, liveRequest == token else { return }
+                guard store.library.canAccess(requestedPhotoID) else {
+                    status = L("照片当前不在可访问范围内，原选择仍已保存。")
+                    return
+                }
                 live = result
                 loadedLivePhotoID = requestedPhotoID
                 status = result == nil ? L("动态内容暂不可用，可以保存到待复核后继续整理。") : L("长按照片播放实况")
             } else {
                 let result = await store.library.video(for: requestedPhotoID, allowNetwork: allowNetwork)
-                guard !Task.isCancelled, liveRequest == token, store.library.canAccess(requestedPhotoID) else { return }
+                guard !Task.isCancelled, liveRequest == token else { return }
+                guard store.library.canAccess(requestedPhotoID) else {
+                    status = L("照片当前不在可访问范围内，原选择仍已保存。")
+                    return
+                }
                 player?.pause()
                 player = result.map { AVPlayer(playerItem: AVPlayerItem(asset: $0)) }
                 status = result == nil ? L("视频暂不可用，可以保存到待复核后继续整理。") : L("视频已就绪")
             }
-            liveLoading = false
-            liveTask = nil
         }
     }
 
@@ -547,7 +557,10 @@ private struct DayContextView: View {
     var body: some View {
         let request = Request(revision: store.scopeRevision, session: store.session?.id)
         Group {
-            if let items = preview.output(matching: request) {
+            // Each place or content record a background read resolves moves the
+            // revision. The strip stays on screen while the day is re-read, so
+            // a photo the user is zooming into never collapses into a spinner.
+            if let items = preview.output {
                 if items.isEmpty {
                     ContentUnavailableView(L("照片当前无法访问"), systemImage: "photo.badge.exclamationmark")
                 } else if items.count == 1 {

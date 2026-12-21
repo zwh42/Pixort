@@ -7,6 +7,10 @@ import CryptoKit
 actor PreviewCache {
     private let root: URL
     private let budget = 24 * 1024 * 1024
+    /// Bytes on disk once measured. Listing and statting every cached file after
+    /// each write cost more than encoding the thumbnail, so the total is carried
+    /// forward and only re-measured when it may exceed the budget.
+    private var measuredBytes: Int?
 
     init() {
         root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -14,7 +18,7 @@ actor PreviewCache {
     }
 
     private func file(_ id: String) -> URL {
-        let name = SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
+        let name = SHA256.hash(data: Data(id.utf8)).hexEncoded
         return root.appendingPathComponent(name).appendingPathExtension("jpg")
     }
 
@@ -23,7 +27,14 @@ actor PreviewCache {
         guard let data = data(for: id), let image = UIImage(data: data) else { return nil }
         return image.preparingForDisplay() ?? image
     }
-    func remove(_ id: String) { try? FileManager.default.removeItem(at: file(id)) }
+
+    func remove(_ id: String) {
+        let url = file(id)
+        if let measured = measuredBytes, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+            measuredBytes = max(0, measured - size)
+        }
+        try? FileManager.default.removeItem(at: url)
+    }
 
     func put(_ imageData: Data, id: String) {
         do {
@@ -33,7 +44,11 @@ actor PreviewCache {
             var values = URLResourceValues(); values.isExcludedFromBackup = true
             try directory.setResourceValues(values)
             try imageData.write(to: file(id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            trim()
+            if let measured = measuredBytes, measured + imageData.count <= budget {
+                measuredBytes = measured + imageData.count
+            } else {
+                trim()
+            }
         } catch { /* Best effort preview only; decisions are persisted separately. */ }
     }
 
@@ -42,6 +57,7 @@ actor PreviewCache {
         for url in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
             if !names.contains(url.lastPathComponent) { try? FileManager.default.removeItem(at: url) }
         }
+        measuredBytes = nil
     }
 
     private func trim() {
@@ -55,5 +71,6 @@ actor PreviewCache {
         for (url, bytes, _) in entries where size > budget {
             if (try? FileManager.default.removeItem(at: url)) != nil { size -= bytes }
         }
+        measuredBytes = size
     }
 }

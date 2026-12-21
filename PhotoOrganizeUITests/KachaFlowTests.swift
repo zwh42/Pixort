@@ -226,6 +226,33 @@ final class KachaFlowTests: XCTestCase {
         attachDesignScreenshot("Highlight album picker")
     }
 
+    func testBatchFilingShowsExistingAndNewItems() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "-kacha.language", "zh-Hans", "-kacha.appearance", "light", "-advanceOnFiling", "YES"]
+        app.launch()
+        press(app.buttons["workspace.albums"], app: app)
+        press(app.buttons["album.add.demo-saved"], app: app)
+        XCTAssertTrue(app.buttons["tray.undo"].waitForExistence(timeout: 6))
+        press(app.buttons["home.keep"], app: app)
+        press(app.buttons["home.done"], app: app)
+        press(app.buttons["home.highlights"], app: app)
+        for id in ["demo-2", "demo-1"] { press(app.buttons["highlights.select." + id], app: app) }
+        press(app.buttons["highlights.file"], app: app)
+        let album = app.buttons["album.add.demo-saved"]
+        XCTAssertTrue(album.waitForExistence(timeout: 6))
+        XCTAssertTrue(album.label.contains("已有 1 项，将新增 1 项"))
+        XCTAssertFalse(app.buttons["album.add.demo-travel"].isEnabled)
+        attachDesignScreenshot("Batch filing preview")
+        press(album, app: app)
+        XCTAssertTrue(app.buttons["album.undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["album.success"].label.contains("新增 1 项"))
+        attachDesignScreenshot("Batch filing result")
+        press(app.buttons["album.undo"], app: app)
+        XCTAssertTrue(album.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(album.label.contains("已有 1 项，将新增 1 项"))
+    }
+
     func testQuickTenAndCreateAlbum() {
         let app = validationApplication()
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
@@ -326,7 +353,9 @@ final class KachaFlowTests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.tap()
         name.typeText("Alex")
-        press(app.buttons["people.save"], app: app)
+        let save = app.buttons["people.save"]
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        save.tap()
         XCTAssertTrue(app.staticTexts["Alex"].waitForExistence(timeout: 5))
         attachDesignScreenshot("Local people")
         app.navigationBars.buttons.firstMatch.tap()
@@ -335,7 +364,19 @@ final class KachaFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["home.undoLast"].isEnabled)
         openSortingTools(app)
         press(app.buttons["scope.people"], app: app)
-        press(app.buttons["Alex"], app: app)
+        press(app.buttons["people.rename"], app: app)
+        let edit = app.textFields["people.newName"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["people.renameSave"].isEnabled)
+        edit.tap()
+        edit.typeText("a")
+        attachDesignScreenshot("Rename preview")
+        let renameSave = app.buttons["people.renameSave"]
+        XCTAssertTrue(renameSave.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        renameSave.tap()
+        XCTAssertTrue(app.buttons["Alexa"].waitForExistence(timeout: 5))
+        attachDesignScreenshot("Renamed person")
+        press(app.buttons["Alexa"], app: app)
         XCTAssertTrue(app.staticTexts["scope.photoCount"].wait(for: \.label, toEqual: "1 项照片", timeout: 5))
     }
 
@@ -1037,6 +1078,26 @@ final class KachaFlowTests: XCTestCase {
             let restored = NSPredicate { _, _ in app.buttons["home.keep"].exists && !app.buttons["home.permissionSettings"].exists }
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: nil)], timeout: 20), .completed)
         }
+    }
+
+    func testPartialReviewShowsRemainderBeforeConfirmation() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "--offline-demo", "-kacha.language", "en", "-kacha.appearance", "dark",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        press(app.buttons["home.mark"], app: app)
+        press(app.buttons["home.mark"], app: app)
+        press(app.buttons["home.done"], app: app)
+        let item = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review.select.")).firstMatch
+        press(item, app: app)
+        press(app.buttons["review.commit"], app: app)
+        let message = app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "1 item on the removal list")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        attachDesignScreenshot("Partial review confirmation")
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["review.commit"].waitForExistence(timeout: 5))
+        XCTAssertFalse(item.isSelected)
     }
 
     func testReviewBulkSelectDeselectAndRemove() {

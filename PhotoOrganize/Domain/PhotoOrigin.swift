@@ -114,7 +114,7 @@ struct CameraMetadata: Codable, Hashable, Sendable {
 }
 
 struct PhotoOriginIndex: Codable, Sendable {
-    struct CameraRecord: Codable, Sendable {
+    struct CameraRecord: Codable, Equatable, Sendable {
         var metadata: CameraMetadata
         var modifiedAt: Date?
         var version = 1
@@ -130,12 +130,16 @@ struct PhotoOriginIndex: Codable, Sendable {
         return record.metadata
     }
     func applying(to photo: PhotoItem, source: LibrarySource) -> PhotoItem {
+        // Nothing to enrich in a fresh index; building the key allocates for every asset.
+        guard !cameras.isEmpty || peopleMarks != nil || !labels.isEmpty else { return photo }
         var result = photo
-        result.camera = camera(for: photo, source: source) ?? photo.camera
-        if let marks = peopleMarks?[Self.key(photo.id, source: source)] {
-            result.personNames = Set(marks.map(\.name))
+        // Enrichment runs over the whole library on every scope pass: one key, not three.
+        let key = Self.key(photo.id, source: source)
+        if let record = cameras[key], record.version == 1, record.modifiedAt == photo.modifiedAt {
+            result.camera = record.metadata
         }
-        result.sourceTags = labels[Self.key(photo.id, source: source)] ?? []
+        if let marks = peopleMarks?[key] { result.personNames = Set(marks.map(\.name)) }
+        if !labels.isEmpty { result.sourceTags = labels[key] ?? [] }
         return result
     }
     mutating func record(_ metadata: CameraMetadata, for photo: PhotoItem, source: LibrarySource) {
@@ -179,6 +183,14 @@ struct PhotoOriginIndex: Codable, Sendable {
     }
     mutating func setTags(_ tags: Set<SourceTag>, id: String, source: LibrarySource) {
         labels[Self.key(id, source: source)] = tags.isEmpty ? nil : tags
+    }
+    /// Camera reads are a cache: forget the ones whose asset left the accessible
+    /// library. User labels are kept, as they are the user's and not a cache.
+    mutating func retainCameras(for photos: [PhotoItem], source: LibrarySource) {
+        let prefix = source.rawValue + ":"
+        guard cameras.keys.contains(where: { $0.hasPrefix(prefix) }) else { return }
+        let ids = Set(photos.map(\.id))
+        cameras = cameras.filter { key, _ in !key.hasPrefix(prefix) || ids.contains(String(key.dropFirst(prefix.count))) }
     }
     mutating func resetDemo() {
         removePerson(nil, source: .demo)

@@ -57,20 +57,35 @@ struct PhotoAnalysisSnapshot: Codable, Equatable, Sendable {
         return current.allSatisfy { inputs[$0.id] == Input(photo: $0) }
     }
 
+    // Bump this version when feature extraction, thresholds or grouping change.
+    private static let assetDomain = "photo-analysis-v1-vision2-0.32-2h-30"
+    private static let libraryDomain = "photo-analysis-v2-vision2-burst1"
+
     static func signature(for photos: [PhotoItem], assetOnly: Bool = false) -> String {
-        // Bump this version when feature extraction, thresholds or grouping change.
         var digest = SHA256()
-        digest.update(data: Data((assetOnly ? "photo-analysis-v1-vision2-0.32-2h-30" : "photo-analysis-v2-vision2-burst1").utf8))
+        digest.update(data: Data((assetOnly ? assetDomain : libraryDomain).utf8))
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         for photo in photos.sorted(by: { $0.id < $1.id }) {
-            let input = Input(photo: photo)
-            // Input contains only finite PhotoKit dates, strings, integers and booleans.
-            guard let data = try? encoder.encode(input) else { return UUID().uuidString }
-            digest.update(data: data)
-            digest.update(data: Data([0x0A]))
+            guard feed(photo, into: &digest, encoder: encoder) else { return UUID().uuidString }
         }
-        return digest.finalize().map { String(format: "%02x", $0) }.joined()
+        return digest.finalize().hexEncoded
+    }
+
+    /// The asset-only signature of one photo, as consumed by `signature(for:assetOnly:)`.
+    static func assetSignature(for photo: PhotoItem, encoder: JSONEncoder) -> String {
+        var digest = SHA256()
+        digest.update(data: Data(assetDomain.utf8))
+        guard feed(photo, into: &digest, encoder: encoder) else { return UUID().uuidString }
+        return digest.finalize().hexEncoded
+    }
+
+    /// Input contains only finite PhotoKit dates, strings, integers and booleans.
+    private static func feed(_ photo: PhotoItem, into digest: inout SHA256, encoder: JSONEncoder) -> Bool {
+        guard let data = try? encoder.encode(Input(photo: photo)) else { return false }
+        digest.update(data: data)
+        digest.update(data: Data([0x0A]))
+        return true
     }
 
     private struct Input: Encodable, Equatable {
@@ -90,5 +105,20 @@ struct PhotoAnalysisSnapshot: Codable, Equatable, Sendable {
             screenshot = photo.isScreenshot; live = photo.isLive
             video = photo.isVideo; favorite = photo.isFavorite
         }
+    }
+}
+
+extension Sequence where Element == UInt8 {
+    /// Lowercase hexadecimal, two digits per byte. Every cache key and signature
+    /// is produced per asset, where `String(format:)` costs more than the hash.
+    var hexEncoded: String {
+        let digits = Array("0123456789abcdef".utf8)
+        var text = [UInt8]()
+        text.reserveCapacity(64)
+        for byte in self {
+            text.append(digits[Int(byte >> 4)])
+            text.append(digits[Int(byte & 0x0F)])
+        }
+        return String(decoding: text, as: UTF8.self)
     }
 }

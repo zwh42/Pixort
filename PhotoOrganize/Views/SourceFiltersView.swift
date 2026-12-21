@@ -200,9 +200,17 @@ struct SourceTaggingView: View {
     @State private var selected: Set<String> = []
     @State private var proposedTag: SourceTag?
     @State private var confirming = false
-    private var available: [PhotoItem] { photos.filter { store.photo($0.id) != nil && !store.isProtected($0.id) } }
-    private var allowed: Set<String> { selected.intersection(available.map(\.id)) }
+    /// Existence and protection only. These photos already passed the scope's
+    /// enrichment when the sheet opened; enriching them again for a nil check
+    /// cost a library pass.
+    private func availablePhotos() -> [PhotoItem] {
+        photos.filter { store.hasPhoto($0.id) && !store.isProtected($0.id) }
+    }
+
     var body: some View {
+        // One pass per evaluation: every tap on a photo re-renders the grid.
+        let available = availablePhotos()
+        let allowed = selected.intersection(available.map(\.id))
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {

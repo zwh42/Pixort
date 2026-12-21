@@ -1,6 +1,15 @@
 import Foundation
 import UIKit
 
+/// What a preview fetch concluded about one queued asset.
+enum PendingPreviewFetch {
+    case image(UIImage)
+    case unavailable
+    /// The library moved on while the preview loaded. It was never judged, so
+    /// the review must not be told that its preview is missing.
+    case superseded
+}
+
 /// Deep module coordinating bounded concurrent offline preview caching for pending-review
 /// assets (max 4 in-flight renders), downsampling off-main-thread, and pruning evicted files.
 @MainActor
@@ -20,7 +29,7 @@ final class PendingPreviewCoordinator {
 
     func enqueue(
         _ photo: PhotoItem,
-        fetchImage: @escaping @MainActor (PhotoItem, CGSize) async -> UIImage?,
+        fetchImage: @escaping @MainActor (PhotoItem, CGSize) async -> PendingPreviewFetch,
         isStillQueued: @escaping @MainActor (String) -> Bool,
         isAccessible: @escaping @MainActor (String) -> Bool,
         onPreviewUnavailable: @escaping @MainActor (String) -> Void
@@ -32,7 +41,7 @@ final class PendingPreviewCoordinator {
     }
 
     private func drain(
-        fetchImage: @escaping @MainActor (PhotoItem, CGSize) async -> UIImage?,
+        fetchImage: @escaping @MainActor (PhotoItem, CGSize) async -> PendingPreviewFetch,
         isStillQueued: @escaping @MainActor (String) -> Bool,
         isAccessible: @escaping @MainActor (String) -> Bool,
         onPreviewUnavailable: @escaping @MainActor (String) -> Void
@@ -46,7 +55,7 @@ final class PendingPreviewCoordinator {
 
     private func start(
         _ photo: PhotoItem,
-        fetchImage: @escaping @MainActor (PhotoItem, CGSize) async -> UIImage?,
+        fetchImage: @escaping @MainActor (PhotoItem, CGSize) async -> PendingPreviewFetch,
         isStillQueued: @escaping @MainActor (String) -> Bool,
         isAccessible: @escaping @MainActor (String) -> Bool,
         onPreviewUnavailable: @escaping @MainActor (String) -> Void
@@ -59,9 +68,10 @@ final class PendingPreviewCoordinator {
                            isAccessible: isAccessible, onPreviewUnavailable: onPreviewUnavailable)
             }
             guard isStillQueued(photo.id) else { return }
-            let image = await fetchImage(photo, CGSize(width: 480, height: 480))
+            let fetch = await fetchImage(photo, CGSize(width: 480, height: 480))
             guard !Task.isCancelled, isStillQueued(photo.id), isAccessible(photo.id) else { return }
-            if let image {
+            switch fetch {
+            case .image(let image):
                 // Downsample & JPEG-encode off MainActor so rapid swipes stay 120fps smooth.
                 let encoded = await Task.detached(priority: .utility) {
                     Self.encodeThumbnail(image, maxSide: 480)
@@ -71,8 +81,10 @@ final class PendingPreviewCoordinator {
                 if !isStillQueued(photo.id) || !isAccessible(photo.id) {
                     await self.cache.remove(photo.id)
                 }
-            } else {
+            case .unavailable:
                 onPreviewUnavailable(photo.id)
+            case .superseded:
+                break
             }
         }
     }

@@ -245,6 +245,13 @@ struct AppIndexSnapshot: Codable, Sendable {
 
 /// Bulk selection never promotes a “later” intention or includes an unavailable asset.
 enum ReviewSelection {
+    /// Only the pending removal list is in scope. Inaccessible items stay on it.
+    static func remainingCount(_ records: [PendingReview], submitting ids: Set<String>) -> Int {
+        records.reduce(into: 0) { count, record in
+            if record.intent == .delete && !ids.contains(record.photo.id) { count += 1 }
+        }
+    }
+
     static func eligibleIDs(_ records: [PendingReview], accessible: Set<String>, undeletable: Set<String>) -> Set<String> {
         Set(records.filter {
             $0.intent == .delete && accessible.contains($0.photo.id)

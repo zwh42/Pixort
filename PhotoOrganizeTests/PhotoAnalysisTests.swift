@@ -163,7 +163,7 @@ final class PhotoAnalysisStoreTests: XCTestCase {
         XCTAssertEqual(legacy.countLabel(for: .similar, scope: PhotoScope()), "需重新分析")
     }
 
-    func testProtectionChangesInvalidateCoverageAcrossRelaunch() throws {
+    func testProtectionChangesInvalidateCoverageAcrossRelaunch() async throws {
         let photos = [PhotoItem(id: "a"), PhotoItem(id: "b")]
         let group = PhotoGroup(id: "g", kind: .duplicate, memberIDs: ["a", "b"], suggestedKeepID: "a", reason: "test")
         let (store, url) = try store(photos: photos, analyzed: 2, groups: [group])
@@ -176,8 +176,118 @@ final class PhotoAnalysisStoreTests: XCTestCase {
         restored.reconcileAnalysis()
         XCTAssertTrue(restored.analysisNeedsUpdate)
         XCTAssertTrue(restored.unprotectFromCollection("a"))
-        XCTAssertTrue(restored.hasAnalyzed, "Restoring the exact previous scope can reuse its completed coverage")
+        // The library is rehashed away from the main actor; until that lands,
+        // coverage whose inputs changed is never presented as current.
+        XCTAssertFalse(restored.hasAnalyzed)
+        let revalidated = await waitUntil { restored.hasAnalyzed }
+        XCTAssertTrue(revalidated, "Restoring the exact previous scope can reuse its completed coverage")
         XCTAssertEqual(restored.items(in: PhotoScope(category: .duplicates)).count, 2)
+    }
+
+    func testUnprotectingAMissingPhotoLeavesStaleCoverageStale() async throws {
+        let photos = [PhotoItem(id: "a"), PhotoItem(id: "b")]
+        let (store, url) = try store(photos: photos, analyzed: 2)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        XCTAssertTrue(store.protect(photos[0]))
+        store.photos = [photos[1]]
+        store.reconcileAnalysis()
+        XCTAssertTrue(store.analysisNeedsUpdate)
+        // "a" is gone from the library: releasing it cannot change the analyzer's input.
+        XCTAssertTrue(store.unprotectFromCollection("a"))
+        // No rehash is started, so nothing can flip the stale coverage to current.
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(store.analysisNeedsUpdate)
+        XCTAssertFalse(store.analysisIsCurrent)
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(3)
+        while !condition(), Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return condition()
+    }
+
+    func testHistoryFragmentsDecodeExactlyLikePlainJSON() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("state.json")
+        let writer = AppSnapshotWriter(url: url)
+        var history = OrganizeHistory()
+        for i in 0..<60 {
+            history.set(i % 3 == 0 ? .deleted : .keep, photo: PhotoItem(id: "p-\(i)", createdAt: Date(timeIntervalSince1970: Double(i))),
+                        source: .system, now: Date(timeIntervalSince1970: 1_000))
+        }
+        func assertSameAsPlain(_ snapshot: AppSnapshot, line: UInt = #line) throws {
+            let spliced = try JSONSerialization.jsonObject(with: writer.encoded(snapshot)) as? NSDictionary
+            let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? NSDictionary
+            XCTAssertEqual(spliced, plain, line: line)
+        }
+        var snapshot = AppSnapshot(source: .system, removedDemoIDs: [], history: history)
+        try assertSameAsPlain(snapshot)
+        // The next save changes a few records; the rest are spliced from the cache.
+        history.set(.keep, photo: PhotoItem(id: "p-4"), source: .system)
+        history.set(.later, photo: PhotoItem(id: "new"), source: .system)
+        history.remove(["p-7"], source: .system)
+        snapshot.history = history
+        try assertSameAsPlain(snapshot)
+        try writer.write(snapshot, revision: 1)
+        guard case .loaded(let restored) = AppPersistence.readSnapshot(url, migrateDefaults: false) else {
+            return XCTFail("The spliced snapshot must load")
+        }
+        XCTAssertEqual(restored.history, history)
+    }
+
+    func testInteractiveSavesLeaveADirtyIndexForTheDeferredFlush() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("state.json")
+        let sidecar = AppIndexSnapshotWriter.sidecarURL(for: url)
+        let persistence = AppPersistence(snapshotURL: url)
+        let core = AppSnapshot(source: .system, removedDemoIDs: [])
+        let index = AppIndexSnapshot(source: .system)
+        persistence.markIndexDirty()
+        // No sidecar exists yet: the core must not reference a file that was never written.
+        XCTAssertTrue(persistence.saveCore(core, index: index, flushIndex: false))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sidecar.path))
+        XCTAssertFalse(persistence.indexDirty)
+
+        persistence.configureAfterRestore(indexInSidecar: true, hasInlineIndexes: false)
+        persistence.markIndexDirty()
+        XCTAssertTrue(persistence.saveCore(core, index: index, flushIndex: false))
+        XCTAssertTrue(persistence.indexDirty, "A swipe defers the multi-megabyte index write")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertTrue(persistence.saveCore(core, index: index))
+        XCTAssertFalse(persistence.indexDirty)
+    }
+
+    func testHomeSummariesIgnoreBackgroundIndexesButFollowDecisions() throws {
+        var located = PhotoItem(id: "a", createdAt: Date(timeIntervalSince1970: 1_700_000_000))
+        located.latitude = 22.5; located.longitude = 113.9
+        let (store, url) = try store(photos: [located, PhotoItem(id: "b")], analyzed: 2)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let metrics = store.homeMetrics
+        let revision = store.summaryRevision
+        store.places.record(PhotoPlace(names: [PlaceName(level: .city, name: "深圳", englishName: "Shenzhen")]), for: located)
+        XCTAssertEqual(store.summaryRevision, revision, "A resolved place is not an input of the home summaries")
+        XCTAssertEqual(store.homeMetrics, metrics)
+        store.history.set(.keep, photo: located, source: .system)
+        XCTAssertGreaterThan(store.summaryRevision, revision)
+        XCTAssertEqual(store.homeMetrics.overview.decidedCount, metrics.overview.decidedCount + 1)
+    }
+
+    func testContentCoverageFollowsLibraryAndClassificationChanges() throws {
+        var classified = PhotoItem(id: "a")
+        classified.contentClassification = PhotoContentClassification(hasPeople: false, tags: [.nature])
+        let (store, url) = try store(photos: [classified, PhotoItem(id: "b")], analyzed: nil)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        store.source = .demo
+        XCTAssertEqual(store.contentCoverage.recognized, 1)
+        XCTAssertEqual(store.contentCoverage.total, 2)
+        store.photos[1].contentClassification = PhotoContentClassification(hasPeople: true)
+        XCTAssertEqual(store.contentCoverage.recognized, 2)
+        store.photos = [classified]
+        XCTAssertEqual(store.contentCoverage.total, 1)
     }
 
     func testSidecarPersistenceKeepsCoreSnapshotCompactAndSkipsSidecarOnDecisions() throws {
@@ -807,6 +917,25 @@ private struct SwipeBusyButtonHarness: View {
             .frame(width: 280)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.white)
+    }
+}
+
+@MainActor final class PendingPreviewCoordinatorTests: XCTestCase {
+    func testASupersededPreviewIsNeverReportedUnavailable() async {
+        let coordinator = PendingPreviewCoordinator()
+        var reported: [String] = []
+        func enqueue(_ fetch: @escaping @MainActor (PhotoItem, CGSize) async -> PendingPreviewFetch) {
+            coordinator.enqueue(PhotoItem(id: "p"), fetchImage: fetch, isStillQueued: { _ in true },
+                                isAccessible: { _ in true }, onPreviewUnavailable: { reported.append($0) })
+        }
+        enqueue { _, _ in .superseded }
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(reported.isEmpty, "A replaced request says nothing about the preview")
+
+        enqueue { _, _ in .unavailable }
+        let deadline = Date().addingTimeInterval(3)
+        while reported.isEmpty, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(reported, ["p"])
     }
 }
 

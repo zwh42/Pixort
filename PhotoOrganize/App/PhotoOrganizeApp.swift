@@ -25,7 +25,12 @@ struct PhotoOrganizeApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("kacha.appearance") private var appearanceRaw = AppAppearance.system.rawValue
 
-    init() { BackgroundAnalysisScheduler.shared.register() }
+    init() {
+        BackgroundAnalysisScheduler.shared.register()
+        // The bundled China place database is several megabytes of JSON. Parse
+        // it before a location screen is the first to ask for it on the main actor.
+        Task.detached(priority: .utility) { _ = OfflinePlaceLookup.shared }
+    }
 
     @State private var store: AppStore?
     @State private var support = SupportInformation()
@@ -72,7 +77,9 @@ struct PhotoOrganizeApp: App {
                                 .padding(.bottom, 108)
                                 .allowsHitTesting(false)
                         }
-                        .task(id: store.notice) {
+                        // Keyed on the assignment, not the text: the same message shown
+                        // again still gets its full time on screen.
+                        .task(id: store.noticeRevision) {
                             guard store.notice != nil else { return }
                             do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
                             store.notice = nil

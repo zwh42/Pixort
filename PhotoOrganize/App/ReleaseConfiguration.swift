@@ -16,8 +16,9 @@ enum ReleaseConfiguration {
         return value
     }
 
-    static func webURL(_ key: String) -> URL? {
-        guard let value = value(key), let url = URL(string: value), url.scheme == "https", url.host != nil else { return nil }
+    @MainActor static func webURL(_ key: String) -> URL? {
+        let localized = value(key + "." + AppLanguage.shared.code) ?? value(key)
+        guard let value = localized, let url = URL(string: value), url.scheme == "https", url.host != nil else { return nil }
         return url
     }
 
@@ -69,7 +70,8 @@ final class SupportInformation {
                   email.range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) != nil,
                   payload.messageZhHans.count <= 500,
                   payload.messageEn.count <= 500 else { return }
-            self.email = email
+            // Older servers still return a personal address. Keep the bundled contact in that case.
+            if email.lowercased().hasSuffix("@beyondthisday.cc") { self.email = email }
             messageZhHans = payload.messageZhHans
             messageEn = payload.messageEn
         } catch {

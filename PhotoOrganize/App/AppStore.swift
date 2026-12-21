@@ -9,28 +9,34 @@ final class AppStore {
         didSet {
             pendingReviews = pendingQueue.items(for: source)
             scopeRevision &+= 1
+            summaryRevision &+= 1
             if oldValue != source { finishedKeeps = []; lastFiling = nil; persistence.markIndexDirty() }
         }
     }
     var photos: [PhotoItem] = [] {
         didSet {
-            photoIndex = Dictionary(photos.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            // A refresh builds this index off the main actor and hands it over here.
+            let prepared = preparedPhotoIndex
+            preparedPhotoIndex = nil
+            photoIndex = prepared ?? Dictionary(photos.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
             scopeRevision &+= 1
+            summaryRevision &+= 1
         }
     }
+    @ObservationIgnored private var preparedPhotoIndex: [String: PhotoItem]?
     private var photoIndex: [String: PhotoItem] = [:]
-    var groups: [PhotoGroup] = [] { didSet { scopeRevision &+= 1; persistence.markIndexDirty() } }
+    var groups: [PhotoGroup] = [] { didSet { scopeRevision &+= 1; summaryRevision &+= 1; persistence.markIndexDirty() } }
     var session: OrganizeSession? {
         didSet { if session?.id != oldValue?.id { groupLookup = nil } }
     }
-    var history = OrganizeHistory() { didSet { scopeRevision &+= 1 } }
+    var history = OrganizeHistory() { didSet { scopeRevision &+= 1; summaryRevision &+= 1 } }
     var loading = false
     var analyzing = false
     var analyzedCount = 0
     var unavailableCount = 0
     var hasAnalyzed = false
     private(set) var analysisSnapshot: PhotoAnalysisSnapshot? { didSet { persistence.markIndexDirty() } }
-    private(set) var analysisIsCurrent = false { didSet { scopeRevision &+= 1 } }
+    private(set) var analysisIsCurrent = false { didSet { scopeRevision &+= 1; summaryRevision &+= 1 } }
     private(set) var analysisTotalCount = 0
     private(set) var analysisPausedByUser = false
     private(set) var automaticAnalysisEnabled = true
@@ -48,10 +54,17 @@ final class AppStore {
     var analysisNeedsUpdate: Bool { source == .system && !analysisIsCurrent && (analysisSnapshot != nil || !groups.isEmpty) }
     private(set) var albumShortcuts = AlbumShortcuts()
     private(set) var savedRounds: [SavedRound] = []
-    private(set) var corrections = SimilarityCorrections() { didSet { scopeRevision &+= 1 } }
+    private(set) var corrections = SimilarityCorrections() { didSet { scopeRevision &+= 1; summaryRevision &+= 1 } }
+
+    @ObservationIgnored private var signatureCache = PhotoSignatureCache()
 
     func isDismissed(_ group: PhotoGroup) -> Bool {
-        corrections.hides(group, source: source, items: photoIndex)
+        // Value copy: unchanged passes keep the cached hashes without rehashing any member.
+        var signatures = signatureCache
+        let items = photoIndex
+        let hidden = corrections.hides(group, source: source) { id in items[id].map { signatures.signature(for: $0) } }
+        signatureCache = signatures
+        return hidden
     }
 
     @discardableResult func correctSimilarity(_ group: PhotoGroup?, restore: Bool) -> Bool {
@@ -91,7 +104,7 @@ final class AppStore {
     var pendingQueue = PendingReviewQueue() {
         didSet { pendingReviews = pendingQueue.items(for: source) }
     }
-    var protection = PhotoProtection() { didSet { scopeRevision &+= 1 } }
+    var protection = PhotoProtection() { didSet { scopeRevision &+= 1; summaryRevision &+= 1 } }
     var origins = PhotoOriginIndex() {
         didSet {
             scopeRevision &+= 1
@@ -99,7 +112,7 @@ final class AppStore {
         }
     }
     var places = PhotoPlaceIndex() { didSet { scopeRevision &+= 1; persistence.markIndexDirty() } }
-    private(set) var contentIndex = PhotoContentIndex() { didSet { scopeRevision &+= 1; persistence.markIndexDirty() } }
+    private(set) var contentIndex = PhotoContentIndex() { didSet { scopeRevision &+= 1; contentRevision &+= 1; persistence.markIndexDirty() } }
     private(set) var classifyingContent = false
     private(set) var contentProcessedCount = 0
     private(set) var contentTotalCount = 0
@@ -111,7 +124,9 @@ final class AppStore {
     var readingMetadata = false
     var metadataReadCount = 0
     var metadataReadTotal = 0
-    var notice: String?
+    var notice: String? { didSet { noticeRevision &+= 1 } }
+    // The same message can be shown twice in a row; the dismissal timer follows this.
+    private(set) var noticeRevision: UInt64 = 0
     var protectedPhotos: [ProtectedPhoto] { protection.items(for: source) }
 
     var catalog: PhotoCatalog {
@@ -129,6 +144,11 @@ final class AppStore {
     // Only a random round's membership can change with local-original priority.
     private(set) var scopeRevision: UInt64 = 0
     private(set) var originalAvailabilityRevision: UInt64 = 0
+    // What the derived summaries read (usable groups, monthly progress, content
+    // coverage). scopeRevision also moves with every place, camera and content
+    // record a background read resolves, none of which those summaries use.
+    private(set) var summaryRevision: UInt64 = 0
+    private(set) var contentRevision: UInt64 = 0
     // Without groups every eligible unit has one photo: local priority can
     // change which twenty are selected, but cannot change the preview counts.
     var scopePreviewUsesOriginalPriority: Bool { source == .system && !usableGroups.isEmpty }
@@ -168,7 +188,7 @@ final class AppStore {
             ?? session?.lastResult.map(ReviewResult.message)
     }
     var isOnline: Bool { source == .demo && simulateOffline ? false : networkAvailable == true }
-    private(set) var pendingReviews: [PendingReview] = [] { didSet { scopeRevision &+= 1 } }
+    private(set) var pendingReviews: [PendingReview] = [] { didSet { scopeRevision &+= 1; summaryRevision &+= 1 } }
     private(set) var starting = false
     private(set) var hasStarted = false
     private(set) var hasLoadedSystemLibrary = false
@@ -199,14 +219,20 @@ final class AppStore {
     @ObservationIgnored private var analysisUsedNetwork = false
     @ObservationIgnored private var analysisCellularChoice: Bool?
     @ObservationIgnored private var analysisConsentWaiters: [CheckedContinuation<Bool, Never>] = []
+    @ObservationIgnored private var indexFlushTask: Task<Void, Never>?
     @ObservationIgnored private var networkAnalysisRestart: Bool?
     @ObservationIgnored private let analyzer: any PhotoAnalyzing
     @ObservationIgnored private let automaticAnalysisDelay: Duration
     @ObservationIgnored private var sourceGeneration = UUID()
     @ObservationIgnored private var refreshGeneration = UUID()
     @ObservationIgnored private var analysisGeneration = UUID()
-    @ObservationIgnored private var cachedHomeMetricsRevision: UInt64 = .max
-    @ObservationIgnored private var cachedHomeMetricsSource: LibrarySource?
+    private struct HomeMetricsKey: Equatable {
+        var summary: UInt64
+        var analyzing: Bool
+        var publishesPartial: Bool
+        var day: Date
+    }
+    @ObservationIgnored private var cachedHomeMetricsKey: HomeMetricsKey?
     @ObservationIgnored private var cachedHomeMetrics = HomeMetricsSnapshot()
     private var snapshotURL: URL { persistence.snapshotURL }
     private var persistenceBlocked: Bool { persistence.isBlocked }
@@ -307,19 +333,14 @@ final class AppStore {
         return AppStore(snapshotURL: url, startServices: startServices, preloadedSnapshot: restored)
     }
 
-    @discardableResult func save() -> Bool {
-        guard persistence.saveCore(currentCoreSnapshot, index: currentIndexSnapshot) else {
+    /// `deferringIndex` leaves a dirty rebuildable index to a coalesced background
+    /// checkpoint, so a decision never serializes it on the main actor.
+    @discardableResult func save(deferringIndex: Bool = false) -> Bool {
+        guard persistence.saveCore(currentCoreSnapshot, index: currentIndexSnapshot, flushIndex: !deferringIndex) else {
             if !persistence.isBlocked { message = AppPersistence.saveFailureMessage }
             return false
         }
-        return true
-    }
-
-    @discardableResult private func saveIndex() -> Bool {
-        guard persistence.saveIndex(currentIndexSnapshot, coreIfNeeded: { currentCoreSnapshot }) else {
-            if !persistence.isBlocked { message = AppPersistence.saveFailureMessage }
-            return false
-        }
+        if deferringIndex { scheduleIndexFlush() }
         return true
     }
 
@@ -339,9 +360,23 @@ final class AppStore {
                          localOriginals: localOriginals, contentIndex: contentIndex)
     }
 
-    private func saveAnalysisState() async {
+    @discardableResult private func saveAnalysisState() async -> Bool {
         let ok = await persistence.saveIndexAsync(currentIndexSnapshot, coreIfNeeded: { currentCoreSnapshot })
         if !ok && !persistence.isBlocked { message = AppPersistence.saveFailureMessage }
+        return ok
+    }
+
+    /// One delayed, off-main write per burst of index changes. It stops on failure:
+    /// the next explicit save, or backgrounding, retries with a full synchronous write.
+    private func scheduleIndexFlush() {
+        guard persistence.indexDirty, indexFlushTask == nil else { return }
+        indexFlushTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(750)) } catch {}
+            guard let self else { return }
+            self.indexFlushTask = nil
+            guard self.persistence.indexDirty else { return }
+            if await self.saveAnalysisState() { self.scheduleIndexFlush() }
+        }
     }
 
     func loadDemo() {
@@ -403,40 +438,54 @@ final class AppStore {
         permission = library.authorization
         let accessible = permission == .authorized || permission == .limited
         let currentPhotos = accessible ? loaded : []
-        let currentByID = Dictionary(currentPhotos.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        localOriginals = localOriginals.filter { id, record in
-            guard let item = currentByID[id] else { return false }
-            return item.modifiedAt == record.modifiedAt
+        // Reconciling walks every asset and rehashes the analysis signature, so it
+        // runs away from the main actor: a deletion's presentation is still
+        // animating now. Background indexing keeps changing these inputs, so the
+        // result is installed only when nothing moved while it was computed.
+        let revision = scopeRevision, originalsRevision = originalAvailabilityRevision
+        let diff = await Task.detached(priority: .userInitiated) {
+            [library, photos, analysisSnapshot, protection, history, origins, places, contentIndex, localOriginals] in
+            LibraryDiff(previous: photos, current: currentPhotos, snapshot: analysisSnapshot, protection: protection,
+                        history: history, origins: origins, places: places, contentIndex: contentIndex,
+                        localOriginals: localOriginals, library: library)
+        }.value
+        guard source == .system, sourceGeneration == sourceToken,
+              refreshGeneration == refreshToken, !Task.isCancelled else { return }
+        if scopeRevision == revision, originalAvailabilityRevision == originalsRevision, analysisSnapshot == diff.snapshot {
+            if localOriginals != diff.retainedOriginals { localOriginals = diff.retainedOriginals }
+            if history != diff.history { history = diff.history }
+            if places.records != diff.places.records { places = diff.places }
+            if contentIndex != diff.contentIndex { contentIndex = diff.contentIndex }
+            if diff.origins.cameras != origins.cameras { origins = diff.origins }
+        } else {
+            localOriginals = localOriginals.filter { id, record in
+                guard let item = diff.photosByID[id] else { return false }
+                return item.modifiedAt == record.modifiedAt
+            }
+            history.refreshPhotos(currentPhotos, source: .system)
+            origins.retainCameras(for: currentPhotos, source: .system)
+            places.retainOnly(currentPhotos)
+            contentIndex.retainOnly(currentPhotos)
         }
-        history.refreshPhotos(currentPhotos, source: .system)
-        let libraryChanged = currentPhotos != photos
-        let changedImages = libraryChanged && !PhotoAnalysisSnapshot.hasSameInputs(photos, currentPhotos)
-        if libraryChanged {
-            if changedImages { invalidateAnalysis() }
+        if diff.libraryChanged {
+            if diff.changedImages { invalidateAnalysis() }
+            preparedPhotoIndex = diff.photosByID
             photos = currentPhotos
         }
         pickAmbientFeaturedPhotoIfNeeded()
-        reconcileAnalysis()
-        places.retainOnly(currentPhotos)
-        contentIndex.retainOnly(currentPhotos)
-        // PhotoKit fetches and per-asset capability checks must not occupy the
-        // main actor while the user scrolls or enters a sorting task.
-        let library = self.library
-        let ids = currentPhotos.map(\.id)
-        let undeletable = await Task.detached(priority: .utility) { library.undeletableIDs(ids) }.value
-        guard source == .system, sourceGeneration == sourceToken, refreshGeneration == refreshToken else { return }
-        undeletableIDs = undeletable
+        reconcileAnalysis(current: diff.analysisCurrent)
+        undeletableIDs = diff.undeletable
         pendingQueue.reconcile(source: .system, accessible: currentPhotos, undeletable: undeletableIDs)
-        if changedImages || previousPermission != permission { previewEpoch = UUID() }
+        if diff.changedImages || previousPermission != permission { previewEpoch = UUID() }
         if source == .system {
             for record in pendingReviews where record.reason != .inaccessible { cachePreview(record.photo) }
         }
-        save()
+        save(deferringIndex: true)
         hasLoadedSystemLibrary = accessible
         loading = false
         // Prune on-disk caches asynchronously after releasing `loading` so disk I/O
         // never blocks user actions in ReviewView or Settings.
-        let retainedIDs = Set(ids)
+        let retainedIDs = Set(diff.ids)
         let snapshotURL = self.snapshotURL
         Task.detached(priority: .utility) {
             let contentCache = PhotoContentCache(directory: snapshotURL.deletingPathExtension().appendingPathExtension("content-assets"))
@@ -447,6 +496,9 @@ final class AppStore {
         Task { await self.cleanPreviewCache() }
         restartAnalysisAfterNetworkChangeIfNeeded()
         if !Task.isCancelled { scheduleAutomaticAnalysis() }
+        // The core is already durable. The rebuildable index this refresh may have
+        // dirtied follows off the main actor, before the caller continues.
+        if persistence.indexDirty { await saveAnalysisState() }
     }
 
     func connectSystemLibrary() async {
@@ -837,12 +889,45 @@ final class AppStore {
     /// Called after loading the current accessible library, never against the empty
     /// startup placeholder. Groups remain available to the existing task snapshot.
     func reconcileAnalysis() {
+        reconcileAnalysis(current: analysisSnapshot?.matches(protection.excluding(photos, source: source)) == true)
+    }
+
+    private func reconcileAnalysis(current: Bool) {
         guard source == .system, !analyzing else { return }
-        analysisIsCurrent = analysisSnapshot?.matches(protection.excluding(photos, source: source)) == true
+        analysisIsCurrent = current
         analysisTotalCount = analysisIsCurrent ? analysisSnapshot?.totalCount ?? 0 : 0
         hasAnalyzed = analysisIsCurrent && analysisSnapshot?.isComplete == true
         analyzedCount = analysisIsCurrent ? analysisSnapshot?.analyzedCount ?? 0 : 0
         unavailableCount = analysisIsCurrent ? analysisSnapshot?.unavailableCount ?? 0 : 0
+    }
+
+    /// Protecting or releasing an asset changes the analyzer's input by that one
+    /// photo. A snapshot that matches can only stop matching, which its fixed count
+    /// already proves; a stale one is rechecked away from the main actor.
+    private func reconcileAnalysisAfterProtectionChange(_ id: String) {
+        // An asset that is no longer in the library never reached the analyzer,
+        // so releasing it changes nothing.
+        guard hasPhoto(id) else { return }
+        if analysisIsCurrent {
+            reconcileAnalysis(current: false)
+        } else {
+            reconcileAnalysisLater()
+        }
+    }
+
+    private func reconcileAnalysisLater() {
+        guard source == .system, !analyzing else { return }
+        let snapshot = analysisSnapshot, protection = protection, photos = photos
+        let generation = analysisGeneration, sourceToken = sourceGeneration
+        Task { [weak self] in
+            let current = await Task.detached(priority: .utility) {
+                snapshot?.matches(protection.excluding(photos, source: .system)) == true
+            }.value
+            guard let self, self.source == .system, self.analysisGeneration == generation,
+                  self.sourceGeneration == sourceToken, !self.analyzing, self.analysisSnapshot == snapshot else { return }
+            self.reconcileAnalysis(current: current)
+            self.scheduleAutomaticAnalysis()
+        }
     }
 
     func togglePin(_ album: PhotoAlbum) {
@@ -865,6 +950,21 @@ final class AppStore {
             albumRefresh = nil
             await refresh()
         }
+    }
+
+    /// One pass over the selected metadata, never the whole library or PhotoKit.
+    func filingCounts(for ids: [String]) async -> [String: Int]? {
+        guard source == .demo || permission == .authorized else { return nil }
+        let index = photoIndex
+        let task = Task.detached(priority: .userInitiated) { () -> [String: Int]? in
+            var counts = [String: Int]()
+            for id in Set(ids) {
+                guard !Task.isCancelled, let albums = index[id]?.albums else { return nil }
+                for album in albums { counts[album.id, default: 0] += 1 }
+            }
+            return counts
+        }
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     func filingDestinations() async -> [PhotoAlbum] {
@@ -956,6 +1056,23 @@ final class AppStore {
         defer { updatingSourceTagsOnly = false }
         origins.setMarks(marks, id: photo.id, source: source)
         guard save() else { origins = previous; return false }
+        return true
+    }
+
+    func renamePerson(_ edit: PersonRename, to raw: String) -> Bool {
+        guard allowTaskMutation() else { return false }
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previous = origins, saved = session, pins = savedRounds
+        var updated = origins
+        guard updated.renamePerson(edit, to: name, source: source) else { return false }
+        updatingSourceTagsOnly = true
+        defer { updatingSourceTagsOnly = false }
+        origins = updated
+        for i in savedRounds.indices where savedRounds[i].source == source && savedRounds[i].scope.personName == edit.original {
+            savedRounds[i].scope.personName = name
+        }
+        if session?.source == source, session?.scope.personName == edit.original { session?.scope.personName = name }
+        guard save() else { origins = previous; session = saved; savedRounds = pins; return false }
         return true
     }
 
@@ -1067,6 +1184,9 @@ final class AppStore {
         readingPlaces = true; placesReadCount = 0; placesReadTotal = pending.count; placeStatus = nil
         placeTask = Task { [weak self] in
             guard let self else { return }
+            // Checkpoint in small batches off the main actor. Writing the whole index
+            // synchronously for every resolved coordinate froze the UI up to 20 times per request.
+            var unsaved = 0
             for photo in pending {
                 guard !Task.isCancelled, self.placeGeneration == token, self.sourceGeneration == sourceToken else { return }
                 guard self.isOnline else { self.placeStatus = "已暂停识别，联网后可继续。"; break }
@@ -1079,19 +1199,25 @@ final class AppStore {
                           PhotoPlaceIndex.coordinateKey(current) == PhotoPlaceIndex.coordinateKey(photo) else { continue }
                     self.places.record(place, for: photo)
                     self.placesReadCount += 1
-                    if !self.saveIndex() { self.stopPlaceReading(); return }
                 } catch PhotoPlaceResolver.Failure.noPlace {
                     guard !Task.isCancelled, self.placeGeneration == token, self.sourceGeneration == sourceToken else { return }
                     self.places.record(PhotoPlace(names: []), for: photo)
                     self.placesReadCount += 1
                     self.placeStatus = "部分坐标未找到地名，已跳过；一天后可重试。"
-                    if !self.saveIndex() { self.stopPlaceReading(); return }
                 } catch {
                     guard !Task.isCancelled, self.placeGeneration == token else { return }
                     self.placeStatus = "地点服务暂不可用，已保存识别结果，请稍后重试。"
                     break
                 }
+                unsaved += 1
+                if unsaved >= 5 {
+                    let saved = await self.saveAnalysisState()
+                    guard !Task.isCancelled, self.placeGeneration == token, self.sourceGeneration == sourceToken else { return }
+                    guard saved else { self.stopPlaceReading(); return }
+                    unsaved = 0
+                }
             }
+            if unsaved > 0 { _ = await self.saveAnalysisState() }
             guard self.placeGeneration == token else { return }
             self.readingPlaces = false; self.placeTask = nil
         }
@@ -1102,6 +1228,7 @@ final class AppStore {
         placeTask?.cancel(); placeTask = nil
         placeResolver.cancel()
         readingPlaces = false
+        scheduleIndexFlush()
     }
 
     var hasCleaningPhotos: Bool {
@@ -1109,19 +1236,32 @@ final class AppStore {
         return photos.contains { !excluded.contains($0.id) }
     }
 
+    private struct CoverageKey: Equatable {
+        var summary: UInt64
+        var content: UInt64
+    }
+    @ObservationIgnored private var cachedCoverageKey: CoverageKey?
+    @ObservationIgnored private var cachedCoverage: (recognized: Int, total: Int) = (0, 0)
+
+    /// One library pass per change of its inputs, not per Settings evaluation.
     var contentCoverage: (recognized: Int, total: Int) {
-        let excluded = protection.ids(for: source)
-        var recognized = 0
-        var total = 0
-        for photo in photos where !photo.isVideo && !excluded.contains(photo.id) {
-            total += 1
-            if source == .system {
-                if contentIndex.record(for: photo)?.classification != nil { recognized += 1 }
-            } else if photo.contentClassification != nil {
-                recognized += 1
+        let key = CoverageKey(summary: summaryRevision, content: contentRevision)
+        if cachedCoverageKey != key {
+            let excluded = protection.ids(for: source)
+            var recognized = 0
+            var total = 0
+            for photo in photos where !photo.isVideo && !excluded.contains(photo.id) {
+                total += 1
+                if source == .system {
+                    if contentIndex.record(for: photo)?.classification != nil { recognized += 1 }
+                } else if photo.contentClassification != nil {
+                    recognized += 1
+                }
             }
+            cachedCoverageKey = key
+            cachedCoverage = (recognized, total)
         }
-        return (recognized, total)
+        return cachedCoverage
     }
 
     var contentRecognizedCount: Int { contentCoverage.recognized }
@@ -1227,7 +1367,7 @@ final class AppStore {
         if let last = history.recentViews(for: source)[id], Calendar.current.isDate(last, inSameDayAs: now) { return }
         let previous = history
         history.recordView(id, source: source, at: now)
-        if !save() { history = previous }
+        if !save(deferringIndex: true) { history = previous }
     }
 
     func roundPlan(scope: PhotoScope, preset: RoundPreset, seed: UInt64 = 0, now: Date = Date()) -> RoundPlan {
@@ -1237,15 +1377,16 @@ final class AppStore {
     }
 
     private func ensureHomeMetricsCache() {
-        let rev = scopeRevision
-        let src = source
-        guard cachedHomeMetricsRevision != rev || cachedHomeMetricsSource != src else { return }
-        cachedHomeMetricsRevision = rev
-        cachedHomeMetricsSource = src
+        // The key is read on every evaluation: a view showing these metrics is
+        // refreshed when any input moves, and not when an unrelated index does.
+        let key = HomeMetricsKey(summary: summaryRevision, analyzing: analyzing,
+                                 publishesPartial: analysisPublishedPartial, day: libraryDay)
+        guard cachedHomeMetricsKey != key else { return }
+        cachedHomeMetricsKey = key
         cachedHomeMetrics = HomeMetricsSnapshot.compute(
             photos: photos,
             groups: usableGroups,
-            source: src,
+            source: source,
             protection: protection,
             history: history,
             pendingReviews: pendingReviews,
@@ -1259,7 +1400,7 @@ final class AppStore {
     }
 
     /// Monthly progress only depends on photo IDs, creation dates, protection, and history;
-    /// reusing the scopeRevision-cached snapshot avoids rescanning 17k+ assets per render.
+    /// reusing the summary-cached snapshot avoids rescanning 17k+ assets per render.
     var monthProgress: [MonthProgress] { homeMetrics.months }
     var quickMonthProgress: [MonthProgress] { homeMetrics.months }
     var overviewStats: OrganizeOverviewStats { homeMetrics.overview }
@@ -1499,7 +1640,7 @@ final class AppStore {
             session?.setDecision(firstDecision, for: [id])
             syncQueue(changedFrom: previousDecisions, changedID: id)
         }
-        guard save() else {
+        guard save(deferringIndex: true) else {
             session = previousSession
             reviewResult = previousResult
             history = previousHistory
@@ -1546,7 +1687,7 @@ final class AppStore {
             current.historyBaseline?[id] = nil
             session = current
         }
-        guard save() else {
+        guard save(deferringIndex: true) else {
             history = previousHistory
             session = previousSession
             pendingQueue = previousQueue
@@ -1581,22 +1722,32 @@ final class AppStore {
         let frozen = session?.groupSnapshot ?? []
         let current = source == .demo || analysisIsCurrent || analysisPublishedPartial ? groups : []
         let items = photoIndex, src = source, hidden = corrections, protected = protection.ids(for: source)
+        let known = signatureCache
         let work = Task.detached(priority: .utility) {
+            // The pass owns a copy of the hash cache; the main actor merges what it learned.
+            var signatures = known
             var index = [String: PhotoGroup]()
+            func isHidden(_ group: PhotoGroup) -> Bool {
+                hidden.hides(group, source: src) { id in items[id].map { signatures.signature(for: $0) } }
+            }
             for list in [frozen, current] {
                 for group in list {
-                    if Task.isCancelled { return [:] as [String: PhotoGroup] }
-                    guard group.memberIDs.contains(where: ids.contains),
-                          !hidden.hides(group, source: src, items: items) else { continue }
+                    if Task.isCancelled {
+                        let discarded: [String: PhotoGroup] = [:]
+                        return (discarded, signatures)
+                    }
+                    guard group.memberIDs.contains(where: ids.contains), !isHidden(group) else { continue }
                     var accessible = group
                     accessible.memberIDs = group.memberIDs.filter { items[$0] != nil && !protected.contains($0) }
-                    guard accessible.memberIDs.count > 1, !hidden.hides(accessible, source: src, items: items) else { continue }
+                    guard accessible.memberIDs.count > 1, !isHidden(accessible) else { continue }
                     for id in accessible.memberIDs where ids.contains(id) && index[id] == nil { index[id] = accessible }
                 }
             }
-            return index
+            return (index, signatures)
         }
-        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        let (index, learned) = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        signatureCache.merge(learned)
+        return index
     }
 
     // Sessions freeze group membership. Index once and check live protection,
@@ -1648,7 +1799,7 @@ final class AppStore {
         if current.similarDrafts == nil { current.similarDrafts = [:] }
         current.similarDrafts?[groupID] = draft
         session = current
-        guard save() else { session = previous; return false }
+        guard save(deferringIndex: true) else { session = previous; return false }
         return true
     }
 
@@ -1677,7 +1828,7 @@ final class AppStore {
         edit(&current)
         session = current
         syncQueue(changedFrom: previous.decisions, changedID: changedID)
-        guard save() else {
+        guard save(deferringIndex: true) else {
             session = previous
             pendingQueue = previousQueue
             history = previousHistory
@@ -1780,7 +1931,7 @@ final class AppStore {
             session?.lastDeletionSummary = summary
             reviewResult = .deleted(summary)
         }
-        save()
+        save(deferringIndex: true)
         // The system transaction is complete. Presentation can now overlap
         // index reconciliation, without keeping a large library on a spinner.
         onResolved?(confirmed)
@@ -1790,6 +1941,10 @@ final class AppStore {
         } else {
             await cleanPreviewCache()
         }
+        // The index just lost the deleted members. It is rebuildable, so it was
+        // not serialized on the main actor while the presentation started; it is
+        // persisted before the deletion is reported complete.
+        if persistence.indexDirty { await saveAnalysisState() }
         return confirmed
     }
 
@@ -1823,7 +1978,7 @@ final class AppStore {
             if decision == .delete { current.inheritedPendingIDs = inherited }
             session = current
         }
-        guard save() else { pendingQueue = previousQueue; session = previousSession; history = previousHistory; return false }
+        guard save(deferringIndex: true) else { pendingQueue = previousQueue; session = previousSession; history = previousHistory; return false }
         if decision == .keep { Task { await cleanPreviewCache() } }
         return true
     }
@@ -1835,7 +1990,7 @@ final class AppStore {
         pendingQueue.apply(.later, photo: photo, source: source, sessionID: session?.id)
         pendingQueue.setReason(reason, source: source, ids: [photo.id])
         if session?.photoIDs.contains(photo.id) == true { session?.setDecision(.later, for: [photo.id]) }
-        guard save() else { pendingQueue = previousQueue; session = previousSession; history = previousHistory; return }
+        guard save(deferringIndex: true) else { pendingQueue = previousQueue; session = previousSession; history = previousHistory; return }
         cachePreview(photo)
     }
 
@@ -1875,14 +2030,21 @@ final class AppStore {
     }
 
     func preview(for photo: PhotoItem, size: CGSize, allowNetwork: Bool) async -> UIImage? {
-        guard photoIndex[photo.id] != nil else { return nil }
+        if case .image(let image) = await previewFetch(for: photo, size: size, allowNetwork: allowNetwork) { return image }
+        return nil
+    }
+
+    /// A preview that lost its library revision while loading was never judged.
+    private func previewFetch(for photo: PhotoItem, size: CGSize, allowNetwork: Bool) async -> PendingPreviewFetch {
+        guard photoIndex[photo.id] != nil else { return .unavailable }
         let revision = previewEpoch
         let loaded = await library.image(for: photo.id, targetSize: size, allowNetwork: allowNetwork, revision: revision)
-        guard !Task.isCancelled, previewEpoch == revision, photoIndex[photo.id] != nil else { return nil }
-        if let loaded { return loaded }
+        guard !Task.isCancelled, previewEpoch == revision else { return .superseded }
+        guard photoIndex[photo.id] != nil else { return .unavailable }
+        if let loaded { return .image(loaded) }
         let cached = await previewCoordinator.cachedImage(for: photo.id)
-        guard !Task.isCancelled, previewEpoch == revision, photoIndex[photo.id] != nil else { return nil }
-        return cached
+        guard !Task.isCancelled, previewEpoch == revision else { return .superseded }
+        return cached.map(PendingPreviewFetch.image) ?? .unavailable
     }
 
     private func cachePreview(_ photo: PhotoItem) {
@@ -1890,7 +2052,7 @@ final class AppStore {
         previewCoordinator.enqueue(
             photo,
             fetchImage: { [weak self] item, size in
-                await self?.preview(for: item, size: size, allowNetwork: false)
+                await self?.previewFetch(for: item, size: size, allowNetwork: false) ?? .unavailable
             },
             isStillQueued: { [weak self] id in
                 self?.pendingQueue.record(source: .system, id: id) != nil
@@ -1903,7 +2065,7 @@ final class AppStore {
                       let record = self.pendingQueue.record(source: .system, id: id),
                       [.marked, .offline].contains(record.reason) else { return }
                 self.pendingQueue.setReason(.needsPreview, source: .system, ids: [id])
-                self.save()
+                self.save(deferringIndex: true)
             }
         )
     }
@@ -1934,7 +2096,7 @@ final class AppStore {
             return false
         }
         invalidateAnalysis()
-        reconcileAnalysis()
+        reconcileAnalysisAfterProtectionChange(photo.id)
         scheduleAutomaticAnalysis()
         pickAmbientFeaturedPhotoIfNeeded()
         notice = "已收藏并保护，可在高级功能中查看"
@@ -1948,7 +2110,7 @@ final class AppStore {
         protection.unprotect(id, source: source)
         guard save() else { protection = previous; return false }
         invalidateAnalysis()
-        reconcileAnalysis()
+        reconcileAnalysisAfterProtectionChange(id)
         scheduleAutomaticAnalysis()
         notice = "已解除保护，下次新建整理时可见"
         return true
@@ -1985,6 +2147,50 @@ final class AppStore {
         loading = false
         hasLoadedSystemLibrary = false
         invalidateAnalysis()
+    }
+}
+
+/// The pure part of a library refresh. It is evaluated away from the main actor
+/// and installed only if none of its inputs changed while it was computed.
+private struct LibraryDiff: Sendable {
+    var photosByID: [String: PhotoItem]
+    var retainedOriginals: [String: LocalOriginalRecord]
+    var history: OrganizeHistory
+    var origins: PhotoOriginIndex
+    var places: PhotoPlaceIndex
+    var contentIndex: PhotoContentIndex
+    var undeletable: Set<String>
+    var ids: [String]
+    var libraryChanged: Bool
+    var changedImages: Bool
+    var analysisCurrent: Bool
+    let snapshot: PhotoAnalysisSnapshot?
+
+    init(previous: [PhotoItem], current: [PhotoItem], snapshot: PhotoAnalysisSnapshot?, protection: PhotoProtection,
+         history: OrganizeHistory, origins: PhotoOriginIndex, places: PhotoPlaceIndex, contentIndex: PhotoContentIndex,
+         localOriginals: [String: LocalOriginalRecord], library: PhotoLibraryService) {
+        self.snapshot = snapshot
+        // Locals first: a closure may not touch `self` until every property is set.
+        let byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        retainedOriginals = localOriginals.filter { id, record in
+            guard let item = byID[id] else { return false }
+            return item.modifiedAt == record.modifiedAt
+        }
+        photosByID = byID
+        var refreshed = history
+        refreshed.refreshPhotos(current, source: .system)
+        self.history = refreshed
+        self.origins = origins
+        self.origins.retainCameras(for: current, source: .system)
+        self.places = places
+        self.places.retainOnly(current)
+        self.contentIndex = contentIndex
+        self.contentIndex.retainOnly(current)
+        libraryChanged = current != previous
+        changedImages = libraryChanged && !PhotoAnalysisSnapshot.hasSameInputs(previous, current)
+        analysisCurrent = snapshot?.matches(protection.excluding(current, source: .system)) == true
+        ids = current.map(\.id)
+        undeletable = library.undeletableIDs(ids)
     }
 }
 

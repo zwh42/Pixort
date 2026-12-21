@@ -167,4 +167,41 @@ final class PlaceFilterTests: XCTestCase {
         }
     }
     #endif
+
+    func testPlaceSelectionMatchesCurrentAndLegacyPathsWithoutBuildingTitles() {
+        let place = PhotoPlace(names: [
+            PlaceName(level: .country, name: "中国", englishName: "China"),
+            PlaceName(level: .region, name: "广西壮族自治区", englishName: "Guangxi Zhuang Autonomous Region"),
+            PlaceName(level: .city, name: "南宁市", englishName: "Nanning"),
+            PlaceName(level: .district, name: "青秀区", englishName: "Qingxiu")
+        ])
+        let ids = place.paths.map(\.id)
+        XCTAssertEqual(ids, ["country:中国", "country:中国|region:广西", "country:中国|region:广西|city:南宁", "country:中国|region:广西|city:南宁|district:青秀区"])
+        for id in ids { XCTAssertTrue(place.matchesSelection(id), id) }
+        // Snapshots written before identity folding stored the full returned names.
+        let levels = [("country", "中国"), ("region", "广西壮族自治区"), ("city", "南宁市"), ("district", "青秀区")]
+        for length in 1...4 {
+            let legacy = levels.prefix(length).map { $0.0 + ":" + $0.1 }.joined(separator: "|")
+            XCTAssertTrue(place.matchesSelection(legacy), legacy)
+        }
+        XCTAssertFalse(place.matchesSelection("country:China"))
+        XCTAssertFalse(place.matchesSelection("country:日本"))
+    }
+
+    func testPendingPlaceCheckAgreesWithTheRankedBatchWithoutRankingEverything() {
+        var index = PhotoPlaceIndex()
+        var a = PhotoItem(id: "a", latitude: 22.5, longitude: 113.9), c = PhotoItem(id: "c", latitude: 31.2, longitude: 121.4)
+        let b = PhotoItem(id: "b")
+        XCTAssertTrue(index.hasPending(in: [b, c, a]))
+        XCTAssertEqual(index.pending(in: [b, c, a]).map(\.id), ["a", "c"])
+        index.record(PhotoPlace(names: []), for: a)
+        XCTAssertFalse(index.hasPending(in: [a, b]), "A coordinate with no place is not retried for a day")
+        XCTAssertEqual(index.pending(in: [a, b], limit: 1), [])
+        index.record(PhotoPlace(names: [PlaceName(level: .city, name: "上海", englishName: "Shanghai")]), for: c)
+        XCTAssertFalse(index.hasPending(in: [a, b, c]))
+        // A day later the coordinate without a place is offered again; the identified one is not.
+        index.records[PhotoPlaceIndex.coordinateKey(a)!]?.updatedAt = Date(timeIntervalSince1970: 0)
+        XCTAssertTrue(index.hasPending(in: [a, b, c]))
+        XCTAssertEqual(index.pending(in: [a, b, c]).map(\.id), ["a"])
+    }
 }

@@ -6,12 +6,14 @@ struct AlbumPickerView: View {
     var onFiled: ((AlbumReceipt) -> Void)?
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var albums: [PhotoAlbum]?
     @State private var search = ""
     @State private var name = ""
     @State private var creating = false
     @State private var failed = false
     @State private var added: AlbumReceipt?
+    @State private var existing: [String: Int]?
     @State private var confirmed = Set<String>()
     @AppStorage("advanceOnFiling") private var advance = false
 
@@ -41,20 +43,26 @@ struct AlbumPickerView: View {
             .safeAreaInset(edge: .bottom) {
                 if store.filing { ProgressView().padding() }
                 else if let added {
-                    HStack {
-                        Text(L("已加入「%@」", added.album.name)).lineLimit(1).accessibilityIdentifier("album.success")
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout())
+                    layout {
+                        Text(receiptText(added)).lineLimit(3).truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("album.success")
                         if store.lastFiling?.id == added.id {
                             Button(L("撤销归档")) {
                                 Task {
                                     do {
                                         try await store.undoAlbum(added)
                                         confirmed.remove(added.album.id)
+                                        existing?[added.album.id] = additionalIDs.count + 1 - added.ids.count
                                         self.added = nil
                                     } catch { failed = true }
                                 }
-                            }.accessibilityIdentifier("album.undo")
+                            }.fixedSize(horizontal: true, vertical: false).frame(minHeight: 44).accessibilityIdentifier("album.undo")
                         }
-                    }.font(.subheadline.bold()).foregroundStyle(KachaPalette.accent).padding()
+                    }.font(.subheadline.bold()).foregroundStyle(KachaPalette.accent)
+                        .padding(.horizontal).padding(.vertical, 6)
+                        .background(.background).overlay(alignment: .top) { Divider() }
                 }
             }
             .alert(L("新建相册"), isPresented: $creating) {
@@ -64,10 +72,23 @@ struct AlbumPickerView: View {
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .alert(L("相册操作未完成，请检查访问权限后重试。"), isPresented: $failed) { Button(L("好")) {} }
-            .task { albums = await store.filingDestinations() }
+            .task {
+                if !additionalIDs.isEmpty {
+                    existing = await store.filingCounts(for: [photo.id] + additionalIDs)
+                }
+                guard !Task.isCancelled else { return }
+                albums = await store.filingDestinations()
+            }
         }
         .interactiveDismissDisabled(store.filing)
-        .presentationDetents([.medium, .large])
+        .presentationDetents(additionalIDs.isEmpty && !typeSize.isAccessibilitySize ? [.medium, .large] : [.large])
+    }
+
+    private func receiptText(_ receipt: AlbumReceipt) -> String {
+        if receipt.ids.isEmpty { return L("已全部在「%@」中", receipt.album.name) }
+        if additionalIDs.isEmpty { return L("已加入「%@」", receipt.album.name) }
+        return L("「%@」新增 %@ 项，另有 %@ 项已在相册中", receipt.album.name, String(receipt.ids.count),
+                 String(additionalIDs.count + 1 - receipt.ids.count))
     }
 
     private func file(_ album: PhotoAlbum?) {
@@ -94,11 +115,24 @@ struct AlbumPickerView: View {
             Section(title) {
                 ForEach(values) { album in
                     let pinned = store.albumShortcuts.isPinned(album.id, source: store.source)
-                    let member = confirmed.contains(album.id) || (additionalIDs.isEmpty && photo.albums?.contains(where: { $0.id == album.id }) == true)
+                    let count = existing?[album.id, default: 0]
+                    let member = confirmed.contains(album.id) || count == additionalIDs.count + 1 ||
+                        (additionalIDs.isEmpty && photo.albums?.contains(where: { $0.id == album.id }) == true)
                     HStack {
                         Button { file(album) } label: {
                             HStack {
-                                Label(album.name, systemImage: member ? "checkmark.circle.fill" : "rectangle.stack")
+                                Label {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(album.name)
+                                        if !additionalIDs.isEmpty {
+                                            if member { Text(L("已全部加入")).font(.caption).foregroundStyle(.secondary) }
+                                            else if let count {
+                                                Text(L("已有 %@ 项，将新增 %@ 项", String(count), String(additionalIDs.count + 1 - count)))
+                                                    .font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }
+                                    }
+                                } icon: { Image(systemName: member ? "checkmark.circle.fill" : "rectangle.stack") }
                                 Spacer()
                             }.contentShape(Rectangle())
                         }

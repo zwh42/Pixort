@@ -9,7 +9,7 @@ struct PrivacyPolicyView: View {
                 if let name = ReleaseConfiguration.value("operatorName") {
                     Text(L("运营者：%@", name))
                 }
-                if let email = ReleaseConfiguration.value("supportEmail") {
+                if let email = ReleaseConfiguration.value("privacyEmail") {
                     Text(L("联系邮箱：%@", email))
                 }
                 if let url = ReleaseConfiguration.webURL("privacyPolicyURL") {

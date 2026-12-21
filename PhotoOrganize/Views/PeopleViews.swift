@@ -6,24 +6,36 @@ struct PeopleFilterView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var removal: String?
     @State private var confirm = false
+    @State private var editing: PersonRename?
 
     var body: some View {
-        let names = store.origins.people(in: store.source)
+        let counts = store.origins.personCounts(in: store.source)
+        let names = counts.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         NavigationStack {
             List {
                 Section {
                     Button(L("不限")) { selection = nil; dismiss() }
                     ForEach(names, id: \.self) { name in
-                        Button {
-                            selection = name
-                            dismiss()
-                        } label: {
-                            HStack {
-                                Label(name, systemImage: "person.crop.circle")
-                                Spacer()
-                                if selection == name { Image(systemName: "checkmark") }
+                        HStack {
+                            Button {
+                                selection = name
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    Label(name, systemImage: "person.crop.circle")
+                                    Spacer()
+                                    if selection == name { Image(systemName: "checkmark") }
+                                }.frame(minHeight: 44).contentShape(Rectangle())
                             }
+                            Button {
+                                editing = PersonRename(source: store.source, original: name, counts: counts)
+                            } label: {
+                                Image(systemName: "pencil").frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel(L("重命名「%@」", name))
+                            .accessibilityIdentifier("people.rename")
                         }
+                        .buttonStyle(.borderless)
                         .swipeActions {
                             Button(L("移除标记"), role: .destructive) { removal = name; confirm = true }
                         }
@@ -42,6 +54,62 @@ struct PeopleFilterView: View {
             } message: { Text(L("只清除本机图甄中的标记，不会删除照片。")) }
             .navigationTitle(L("已标记人物")).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(L("完成")) { dismiss() } }
+            .sheet(item: $editing) { edit in
+                RenamePersonView(edit: edit, selection: $selection)
+            }
+        }
+    }
+}
+
+private struct RenamePersonView: View {
+    let edit: PersonRename
+    @Binding var selection: String?
+    @State private var draft: String
+    @State private var failed = false
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+
+    init(edit: PersonRename, selection: Binding<String?>) {
+        self.edit = edit
+        _selection = selection
+        _draft = State(initialValue: edit.original)
+    }
+
+    var body: some View {
+        let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let conflict = edit.conflicts(with: name)
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(L("名字或昵称"), text: $draft)
+                        .autocorrectionDisabled().focused($focused).accessibilityIdentifier("people.newName")
+                    if conflict {
+                        Text(L("这个名字已有人使用，请换一个昵称。")).foregroundStyle(.red)
+                            .accessibilityIdentifier("people.conflict")
+                    } else if name.count > 50 {
+                        Text(L("名字最多 50 个字符。")).foregroundStyle(.red)
+                    } else if failed {
+                        Text(L("改名未保存，请重新打开人物列表后再试。")).foregroundStyle(.red)
+                    }
+                } footer: {
+                    Text(L("将更新「%@」的 %@ 处标记和相关筛选。不会修改系统相册。", edit.original, String(edit.counts[edit.original] ?? 0)))
+                }
+            }
+            .navigationTitle(L("重命名人物")).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L("取消")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L("保存")) {
+                        guard store.renamePerson(edit, to: name) else { failed = true; return }
+                        if selection == edit.original { selection = name }
+                        dismiss()
+                    }
+                    .disabled(conflict || name.isEmpty || name.count > 50 || name == edit.original)
+                    .accessibilityIdentifier("people.renameSave")
+                }
+            }
+            .onAppear { focused = true }
         }
     }
 }

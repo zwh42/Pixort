@@ -143,7 +143,8 @@ struct HomeView: View {
                         ForEach(store.pendingReviews) { record in
                             VStack(spacing: 4) {
                                 if let photo = store.photo(record.photo.id) {
-                                    PhotoImage(photo: photo).frame(height: 80).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    // An 80 pt cell: the full swipe preview is seven times larger than needed.
+                                    PhotoImage(photo: photo, thumbnailSize: 280).frame(height: 80).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 } else {
                                     Image(systemName: "photo").frame(maxWidth: .infinity, minHeight: 80)
                                         .background(KachaPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))

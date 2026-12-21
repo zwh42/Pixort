@@ -20,7 +20,11 @@ struct CellularAnalysisUIFixture: PhotoAnalyzing {
 
 enum DemoLibrary {
     static let photos: [PhotoItem] = {
-        let base = Calendar.current.date(from: DateComponents(year: 2026, month: 8, day: 15, hour: 10))!
+        // The sample dates are fixed: a Buddhist, Japanese or Islamic system
+        // calendar must not move them to another era.
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = .current
+        let base = gregorian.date(from: DateComponents(year: 2026, month: 8, day: 15, hour: 10))!
         func item(_ number: Int, _ resource: String, day: Int = 0, live: Bool = false,
                   screenshot: Bool = false, favorite: Bool = false, cloud: Bool = false,
                   unknown: Bool = false, shanghai: Bool = false) -> PhotoItem {

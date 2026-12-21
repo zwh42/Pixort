@@ -11,8 +11,12 @@ OUT = ROOT / 'release/site/dist'
 OUT.mkdir(parents=True, exist_ok=True)
 
 def page(lang, title, body):
-    incomplete = not all(CONFIG.get(key) for key in ('operatorName', 'supportEmail', 'supportURL', 'privacyPolicyURL'))
+    incomplete = not all(CONFIG.get(key) for key in ('operatorName', 'supportEmail', 'privacyEmail', 'supportURL', 'privacyPolicyURL'))
     banner = ('<aside>发布草稿 / Release draft — 运营者、联系方式与正式网址尚待补齐；不可直接用于提交。</aside>' if incomplete else '')
+    for key in ("privacyEmail", "supportEmail"):
+        email = escape(CONFIG.get(key, ""))
+        if email:
+            body = body.replace(email, f'<a href="mailto:{email}">{email}</a>')
     return f'''<!doctype html><html lang="{lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{escape(title)}</title><style>
 :root{{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}}
@@ -26,13 +30,13 @@ aside{{max-width:780px;margin:25px auto;padding:16px 28px;background:#fff4db}}
 footer{{padding-top:28px;padding-bottom:48px;border-top:1px solid #e8e6e1;color:#77746e;font-size:13px}}
 @media(prefers-color-scheme:dark){{body{{background:#191919;color:#f4f1e9}}p{{color:#cbc8c0}}nav,footer{{border-color:#383733}}footer{{color:#aaa59c}}a{{text-decoration-color:#68645c}}}}
 </style>
-<nav><a href="index.html">Pixort / 图甄</a> · <a href="privacy-zh-Hans.html">隐私政策</a> · <a href="privacy-en.html">Privacy</a> · <a href="support.html">支持 / Support</a></nav>
+<nav><a href="index.html">Pixort / 图甄</a> · <a href="privacy-zh-Hans.html">隐私政策</a> · <a href="privacy-en.html">Privacy</a> · <a href="support.html">支持 / Support</a> · <a href="https://beyondthisday.cc/pixort/support/">工作室 / Studio</a></nav>
 {banner}<main><h1>{escape(title)}</h1>{body}</main><footer>© 2026 {escape(CONFIG.get('operatorName') or '运营者待确认 / Operator pending')}</footer></html>'''
 
 for lang in ('en', 'zh-Hans'):
     text = (RESOURCES / f'{lang}.lproj/PrivacyPolicy.txt').read_text()
     contact = '\n\n' + ('运营者 / Operator: ' + (CONFIG.get('operatorName') or '待确认 / Pending'))
-    contact += '\n联系 / Contact: ' + (CONFIG.get('supportEmail') or '待确认 / Pending')
+    contact += '\n隐私咨询 / Privacy: ' + (CONFIG.get('privacyEmail') or '待确认 / Pending')
     body = ''.join('<p>' + escape(part) + '</p>' for part in (text + contact).split('\n\n'))
     (OUT / f'privacy-{lang}.html').write_text(page(lang, '图甄隐私政策' if lang == 'zh-Hans' else 'Pixort Privacy Policy', body))
 

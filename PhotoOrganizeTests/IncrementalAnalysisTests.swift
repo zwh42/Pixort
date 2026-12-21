@@ -257,9 +257,11 @@ final class IncrementalPhotoAnalyzerTests: XCTestCase {
         let initial = await PhotoAnalyzer(cacheURL: url, resources: first).analyze([oldA, oldB, newA, newB]) { _, _ in }
         XCTAssertEqual(initial.groups.count, 2)
 
-        // Compact index should replace loose per-asset checkpoint files.
+        // Compact index should replace loose per-asset checkpoint files. The
+        // marker records which assets the index covers, to skip decoding it
+        // on refreshes where no asset disappeared.
         let files = try FileManager.default.contentsOfDirectory(atPath: url.path)
-        XCTAssertEqual(files, ["compact-index.plist"])
+        XCTAssertEqual(Set(files), ["compact-index.plist", "library-ids.bin"])
 
         // Adding one photo to the newest block only computes that single photo.
         let newC = PhotoItem(id: "new-c", createdAt: Date(timeIntervalSince1970: 20_010), pixelWidth: 200, pixelHeight: 200)

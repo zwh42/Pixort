@@ -155,6 +155,10 @@ actor HighlightScorer {
         return autoreleasepool {
             let request = VNCalculateImageAestheticsScoresRequest()
             request.preferBackgroundProcessing = true
+            // Simulator runtimes have no ANE: like every other Vision request here,
+            // this one only runs on an explicit CPU compute device.
+            do { try VisionContentDetector.configure([request]) }
+            catch { return nil }
             do { try VNImageRequestHandler(cgImage: cg, options: [:]).perform([request]) }
             catch { return nil }
             guard let observation = request.results?.first, !Task.isCancelled else { return nil }

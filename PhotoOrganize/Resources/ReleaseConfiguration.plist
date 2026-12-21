@@ -3,10 +3,13 @@
 <plist version="1.0">
 <dict>
     <key>operatorName</key><string>Wenhao Zhao</string>
-    <key>supportEmail</key><string>zhaowh1987@gmail.com</string>
-    <key>supportURL</key><string>https://kacha-photo-support.zwh42.chatgpt.site/support.html</string>
+    <key>supportEmail</key><string>support@beyondthisday.cc</string>
+    <key>privacyEmail</key><string>privacy@beyondthisday.cc</string>
+    <key>supportURL.en</key><string>https://beyondthisday.cc/en/pixort/support/</string>
+    <key>privacyPolicyURL.en</key><string>https://beyondthisday.cc/en/pixort/privacy/</string>
+    <key>supportURL</key><string>https://beyondthisday.cc/pixort/support/</string>
     <key>supportInformationURL</key><string>https://api.kachaapp.cn/v1/support.json</string>
-    <key>privacyPolicyURL</key><string>https://kacha-photo-support.zwh42.chatgpt.site/privacy-en.html</string>
+    <key>privacyPolicyURL</key><string>https://beyondthisday.cc/pixort/privacy/</string>
     <key>icpFilingNumber</key><string>粤ICP备2025443587号-2A</string>
 </dict>
 </plist>

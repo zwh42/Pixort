@@ -13,11 +13,18 @@ struct SimilarityCorrections: Codable, Sendable {
     func count(_ source: LibrarySource) -> Int { entries.values.filter { $0.source == source }.count }
     private func key(_ group: PhotoGroup, _ source: LibrarySource) -> String { source.rawValue + "/" + group.id }
     func hides(_ group: PhotoGroup, source: LibrarySource, items: [String: PhotoItem]) -> Bool {
+        hides(group, source: source) { items[$0].map(PhotoAnalysisRecord.signature(for:)) }
+    }
+
+    /// `signature` returns the current version of an asset, or nil once it is gone.
+    /// Every scope pass tests each correction, so callers supply cached signatures:
+    /// hashing a photo costs more than the rest of the check.
+    func hides(_ group: PhotoGroup, source: LibrarySource, signature: (String) -> String?) -> Bool {
         guard group.kind == .similar, let entry = entries[key(group, source)],
               entry.members.count == group.memberIDs.count else { return false }
         return group.memberIDs.allSatisfy { id in
-            guard let item = items[id], let version = entry.members[id] else { return false }
-            return version == PhotoAnalysisRecord.signature(for: item)
+            guard let version = signature(id) else { return false }
+            return version == entry.members[id]
         }
     }
     mutating func dismiss(_ group: PhotoGroup, source: LibrarySource, items: [String: PhotoItem]) {
@@ -32,6 +39,29 @@ struct SimilarityCorrections: Codable, Sendable {
     mutating func restore(_ source: LibrarySource, group: PhotoGroup? = nil) {
         if let group { entries.removeValue(forKey: key(group, source)) }
         else { entries = entries.filter { $0.value.source != source } }
+    }
+}
+
+/// Asset signatures, hashed once per version of a photo. Dismissed groups are
+/// rechecked on every scope pass, and a library with corrections would otherwise
+/// rehash all of their members each time.
+struct PhotoSignatureCache: Sendable {
+    private struct Entry: Sendable {
+        let photo: PhotoItem
+        let signature: String
+    }
+    private var entries: [String: Entry] = [:]
+
+    mutating func signature(for photo: PhotoItem) -> String {
+        if let cached = entries[photo.id], cached.photo == photo { return cached.signature }
+        let signature = PhotoAnalysisRecord.signature(for: photo)
+        entries[photo.id] = Entry(photo: photo, signature: signature)
+        return signature
+    }
+
+    /// Keep what a detached pass learned, without replacing newer main-actor entries.
+    mutating func merge(_ other: PhotoSignatureCache) {
+        for (id, entry) in other.entries where entries[id] == nil { entries[id] = entry }
     }
 }
 
@@ -90,12 +120,48 @@ struct PersonMark: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
+struct PersonRename: Identifiable {
+    var id: String { original }
+    let source: LibrarySource
+    let original: String
+    let counts: [String: Int]
+
+    func conflicts(with name: String) -> Bool {
+        counts.keys.contains {
+            $0 != original && $0.compare(name, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
+        }
+    }
+}
+
 extension PhotoOriginIndex {
-    func people(in source: LibrarySource) -> [String] {
-        guard let peopleMarks else { return [] }
+    func personCounts(in source: LibrarySource) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        guard let peopleMarks else { return counts }
         let prefix = source.rawValue + ":"
-        return Set(peopleMarks.lazy.filter { $0.key.hasPrefix(prefix) }.flatMap { $0.value.map(\.name) })
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        for (key, marks) in peopleMarks where key.hasPrefix(prefix) {
+            for mark in marks { counts[mark.name, default: 0] += 1 }
+        }
+        return counts
+    }
+
+    func people(in source: LibrarySource) -> [String] {
+        personCounts(in: source).keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Recheck the name and the current library before changing any tags.
+    mutating func renamePerson(_ edit: PersonRename, to raw: String, source: LibrarySource) -> Bool {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard source == edit.source, !name.isEmpty, name.count <= 50, name != edit.original else { return false }
+        let current = PersonRename(source: source, original: edit.original, counts: personCounts(in: source))
+        guard let count = current.counts[edit.original], count == edit.counts[edit.original],
+              !current.conflicts(with: name), let keys = peopleMarks?.keys else { return false }
+        let prefix = source.rawValue + ":"
+        for key in keys where key.hasPrefix(prefix) {
+            guard var marks = peopleMarks?[key], marks.contains(where: { $0.name == edit.original }) else { continue }
+            for i in marks.indices where marks[i].name == edit.original { marks[i].name = name }
+            peopleMarks?[key] = marks
+        }
+        return true
     }
 
     func marks(for id: String, source: LibrarySource) -> [PersonMark] {

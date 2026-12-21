@@ -23,6 +23,7 @@ struct ReviewView: View {
     @State private var selected: Set<String> = []
     @State private var confirmationIDs: Set<String> = []
     @State private var confirming = false
+    @State private var remainingAtConfirmation = 0
     @State private var initialized = false
     @State private var explicitSelections: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -159,7 +160,7 @@ struct ReviewView: View {
                 deletion.discardPreview()
             }
         } message: {
-            Text(store.source == .demo ? L("仅处理演示样例，不会改变系统相册。") : L("只有本次勾选的照片会提交系统确认。未选中及不可处理项目继续保留。"))
+            Text(confirmationMessage)
         }
         .sheet(item: $sheet) { destination in
             switch destination {
@@ -195,6 +196,14 @@ struct ReviewView: View {
             }.map { $0.photo.id })
         }
         .disabled(store.deleting)
+    }
+
+    private var confirmationMessage: String {
+        let demo = confirmationSource == .demo
+        let explanation = demo ? L("仅处理演示样例，不会改变系统相册。") : L("只有本次勾选的照片会提交系统确认。未选中及不可处理项目继续保留。")
+        guard remainingAtConfirmation > 0 else { return explanation }
+        let remaining = L("待删清单中另有 %@ 项，本次不处理。", String(remainingAtConfirmation))
+        return remaining + "\n" + (demo ? explanation : L("系统会再次确认。开启 iCloud 照片后，删除会同步到其他设备。"))
     }
 
     private func submit() {
@@ -255,6 +264,7 @@ struct ReviewView: View {
                     Button {
                         KachaHaptics.delete()
                         confirmationIDs = submittable
+                        remainingAtConfirmation = ReviewSelection.remainingCount(records, submitting: submittable)
                         confirmationSource = store.source
                         confirming = true
                         if !reduceMotion {

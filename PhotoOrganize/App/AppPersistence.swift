@@ -22,6 +22,9 @@ final class AppPersistence {
     private let indexWriter: AppIndexSnapshotWriter
     private var snapshotRevision: UInt64 = 0
     private var indexRevision: UInt64 = 0
+    // Bumped by every index mutation. A write that was still in flight when the
+    // index changed again must not report that newer state as already persisted.
+    private var indexChanges: UInt64 = 0
     private(set) var isBlocked = false
     private(set) var indexDirty = false
     private(set) var indexPersistedInSidecar = false
@@ -33,7 +36,7 @@ final class AppPersistence {
     }
 
     func markBlocked() { isBlocked = true }
-    func markIndexDirty() { indexDirty = true }
+    func markIndexDirty() { indexDirty = true; indexChanges &+= 1 }
 
     func configureAfterRestore(indexInSidecar: Bool, hasInlineIndexes: Bool) {
         indexPersistedInSidecar = indexInSidecar
@@ -54,10 +57,15 @@ final class AppPersistence {
         return .loaded(snapshot)
     }
 
+    /// A dirty index is written together with the core only when `flushIndex` is
+    /// set, or when no sidecar exists yet and the core would otherwise reference
+    /// a file that was never written. Interactive callers defer it: serializing
+    /// several megabytes on the main actor is what makes a swipe stutter while
+    /// background indexing is running.
     @discardableResult
-    func saveCore(_ core: AppSnapshot, index: AppIndexSnapshot) -> Bool {
+    func saveCore(_ core: AppSnapshot, index: AppIndexSnapshot, flushIndex: Bool = true) -> Bool {
         guard !isBlocked else { return false }
-        if indexDirty {
+        if indexDirty && (flushIndex || !indexPersistedInSidecar) {
             indexRevision += 1
             do {
                 try indexWriter.write(index, revision: indexRevision)
@@ -94,13 +102,13 @@ final class AppPersistence {
     func saveIndexAsync(_ index: AppIndexSnapshot, coreIfNeeded: () -> AppSnapshot) async -> Bool {
         guard !isBlocked else { return false }
         indexRevision += 1
-        let revision = indexRevision
+        let revision = indexRevision, changes = indexChanges
         let writer = indexWriter
         let saved = await Task.detached(priority: .utility) {
             (try? writer.write(index, revision: revision)) != nil
         }.value
         if saved {
-            if revision == indexRevision { indexDirty = false }
+            if revision == indexRevision && changes == indexChanges { indexDirty = false }
         } else {
             return revision != indexRevision
         }
@@ -128,9 +136,14 @@ final class AppPersistence {
 struct AppSnapshotWriter: Sendable {
     let url: URL
     private let committedRevision = OSAllocatedUnfairLock(initialState: UInt64(0))
+    // Encoded JSON per history record, keyed by record ID. Between two saves only
+    // a few decisions differ, yet the history is nearly the whole file.
+    private typealias HistoryFragments = [String: (record: PhotoHistoryRecord, json: Data)]
+    private let historyFragments = OSAllocatedUnfairLock(initialState: HistoryFragments())
 
     func write(_ snapshot: AppSnapshot, revision: UInt64) throws {
-        let data = try JSONEncoder().encode(snapshot)
+        guard revision > committedRevision.withLock({ $0 }) else { return }
+        let data = try encoded(snapshot)
         try committedRevision.withLock { committed in
             guard revision > committed else { return }
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
@@ -138,6 +151,87 @@ struct AppSnapshotWriter: Sendable {
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             committed = revision
         }
+    }
+
+    /// The JSON `JSONEncoder` produces for `snapshot`, with the history records
+    /// spliced in from the cache. Decoding is unchanged and accepts either form.
+    func encoded(_ snapshot: AppSnapshot) throws -> Data {
+        guard let history = snapshot.history, !history.records.isEmpty else {
+            return try JSONEncoder().encode(snapshot)
+        }
+        var skeleton = snapshot
+        skeleton.history = history.withoutRecords(keeping: Self.placeholder)
+        let skeletonData = try JSONEncoder().encode(skeleton)
+        let fragments = try Self.fragments(for: history, cache: historyFragments)
+        guard let splice = Self.placeholderRange(in: skeletonData), !fragments.isEmpty else {
+            return try JSONEncoder().encode(snapshot)
+        }
+        var data = Data(capacity: skeletonData.count + fragments.reduce(0) { $0 + $1.count })
+        data.append(skeletonData[..<splice.lowerBound])
+        for (offset, fragment) in fragments.enumerated() {
+            if offset > 0 { data.append(contentsOf: [0x2C]) }
+            data.append(fragment)
+        }
+        data.append(skeletonData[splice.upperBound...])
+        return data
+    }
+
+    private static let placeholder = PhotoHistoryRecord(source: .system, photo: PhotoItem(id: "zz-history-record-placeholder"),
+                                                        status: .keep, updatedAt: Date(timeIntervalSinceReferenceDate: 0))
+
+    /// Reuses the cached encoding of every unchanged record and encodes only the rest.
+    private static func fragments(for history: OrganizeHistory, cache: OSAllocatedUnfairLock<HistoryFragments>) throws -> [Data] {
+        let stale: [(String, PhotoHistoryRecord)]
+        var fragments: [Data]
+        (fragments, stale) = cache.withLock { cache -> ([Data], [(String, PhotoHistoryRecord)]) in
+            var reused: [Data] = [], changed: [(String, PhotoHistoryRecord)] = []
+            for (id, record) in history.records {
+                if let entry = cache[id], entry.record == record { reused.append(entry.json) }
+                else { changed.append((id, record)) }
+            }
+            cache = cache.filter { history.records[$0.key] != nil }
+            return (reused, changed)
+        }
+        let encoder = JSONEncoder()
+        var fresh: [(String, PhotoHistoryRecord, Data)] = []
+        for (id, record) in stale {
+            // A single-entry object, minus its braces, is the member `"id":{...}`.
+            let object = try encoder.encode([id: record])
+            fresh.append((id, record, object.subdata(in: (object.startIndex + 1)..<(object.endIndex - 1))))
+        }
+        cache.withLock { cache in for (id, record, json) in fresh { cache[id] = (record, json) } }
+        return fragments + fresh.map(\.2)
+    }
+
+    /// The placeholder member inside the skeleton's history records, located by
+    /// structure so the result never depends on key order.
+    private static func placeholderRange(in data: Data) -> Range<Data.Index>? {
+        let key = Data(("\"" + placeholder.id + "\"").utf8)
+        guard let keyRange = data.range(of: key),
+              let open = data[keyRange.upperBound...].firstIndex(of: UInt8(ascii: "{")) else { return nil }
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var index = open
+        while index < data.endIndex {
+            let byte = data[index]
+            if inString {
+                if escaped { escaped = false }
+                else if byte == UInt8(ascii: "\\") { escaped = true }
+                else if byte == UInt8(ascii: "\"") { inString = false }
+            } else {
+                switch byte {
+                case UInt8(ascii: "\""): inString = true
+                case UInt8(ascii: "{"): depth += 1
+                case UInt8(ascii: "}"):
+                    depth -= 1
+                    if depth == 0 { return keyRange.lowerBound..<data.index(after: index) }
+                default: break
+                }
+            }
+            index = data.index(after: index)
+        }
+        return nil
     }
 }
 

@@ -41,7 +41,12 @@ for locale in ('en', 'zh-Hans'):
     if not (resource / f'{locale}.lproj/PrivacyPolicy.txt').exists(): issues.append('Missing bundled privacy policy: ' + locale)
 for key in ('operatorName', 'supportEmail', 'supportURL', 'privacyPolicyURL'):
     if not config.get(key): pending.append('ReleaseConfiguration.' + key)
-for key in ('supportURL', 'privacyPolicyURL'):
+for key, mailbox in [('supportEmail', 'support'), ('privacyEmail', 'privacy')]:
+    if config.get(key) != mailbox + '@beyondthisday.cc':
+        issues.append(key + ' must use the studio mailbox')
+for key in ('supportURL', 'privacyPolicyURL', 'supportURL.en', 'privacyPolicyURL.en'):
+    if urlparse(config.get(key) or '').hostname != 'beyondthisday.cc':
+        issues.append(key + ' must use the studio website')
     if config.get(key) and (urlparse(config[key]).scheme != 'https' or not urlparse(config[key]).hostname): issues.append(key + ' must be a real HTTPS URL')
 for key in ('appStoreConnectAppID', 'teamID', 'bundleIDConfirmedForRelease', 'monetization', 'copyright', 'appPrivacyPublished'):
     if not release.get(key): pending.append('metadata/release.json: ' + key)

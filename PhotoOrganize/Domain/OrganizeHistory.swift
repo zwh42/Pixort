@@ -58,6 +58,13 @@ struct OrganizeHistory: Codable, Equatable, Sendable {
     }
 
     func record(_ id: String, source: LibrarySource) -> PhotoHistoryRecord? { records["\(source.rawValue):\(id)"] }
+    /// The snapshot writer encodes the records separately, so a save re-encodes
+    /// only the decisions that changed rather than the whole history.
+    func withoutRecords(keeping placeholder: PhotoHistoryRecord? = nil) -> OrganizeHistory {
+        var result = self
+        result.records = placeholder.map { [$0.id: $0] } ?? [:]
+        return result
+    }
     func items(for source: LibrarySource) -> [PhotoHistoryRecord] {
         records.values.filter { $0.source == source }.sorted {
             $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt
