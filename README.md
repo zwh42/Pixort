@@ -133,18 +133,22 @@ node --check prototype/app.en.js
 node scripts/test_web.cjs
 ```
 
-当前基线为模拟器 59 项 XCTest、网页逻辑 104 项及外观 8 项通过；相同的 59 项回归和另加 2 项显式开启的 PhotoKit 测试已分别在真机通过，详见[真机验证记录](docs/DEVICE_VALIDATION.md)。新增真机测试默认跳过，普通 CI 不访问真实图库或创建照片。旧 `scripts/simulator_smoke.py` 对应 v1.0 界面，不能作为本版验收依据。历史结果见 [v1.1](docs/OFFLINE_VALIDATION.md)、[v1.0](docs/VALIDATION.md)；iCloud 飞行模式和真实动态资源组合仍需真机验证。
+历史版本的验证结果为模拟器 59 项 XCTest、网页逻辑 104 项及外观 8 项通过；相同的 59 项回归和另加 2 项显式开启的 PhotoKit 测试已分别在真机通过，详见[真机验证记录](docs/DEVICE_VALIDATION.md)。新增真机测试默认跳过，普通 CI 不访问真实图库或创建照片。旧 `scripts/simulator_smoke.py` 对应 v1.0 界面，不能作为本版验收依据。历史结果见 [v1.1](docs/OFFLINE_VALIDATION.md)、[v1.0](docs/VALIDATION.md)；iCloud 飞行模式和真实动态资源组合仍需真机验证。
 
 ## 目录
+
+查看[分层结构、关键流程与回归命令](docs/ARCHITECTURE.md)。在项目根目录运行 `scripts/check_layers.sh` 可检查依赖方向。
 
 | 目录 | 内容 |
 |---|---|
 | `docs/PRD.md` | 正式需求与验收标准 |
 | `PhotoOrganize/Domain` | 可独立测试的筛选、分组与决定模型 |
-| `PhotoOrganize/App` | App 入口、状态与持久化 |
-| `PhotoOrganize/Services` | PhotoKit、真实分析与演示数据 |
+| `PhotoOrganize/CoreSupport` | 磁盘分析缓存、Vision 内容分类 |
+| `PhotoOrganize/App` | App 入口、前后台任务与依赖装配 |
+| `PhotoOrganize/Application` | 状态、整理流程、分析调度和持久化协调 |
+| `PhotoOrganize/Services` | PhotoKit、分析流水线、持久化与演示数据 |
 | `PhotoOrganize/Views` | 原生 SwiftUI 页面与 Live 包装 |
-| `PhotoOrganizeTests` | 领域边界测试 |
+| `PhotoOrganizeTests` | 领域规则、服务与应用集成测试 |
 | `PhotoOrganizeUITests` | 双语、离线恢复与辅助大字号 UI 测试 |
 | `prototype` | 无依赖的浏览器交互预览 |
 | `docs/screenshots` | 原生模拟器截图 |

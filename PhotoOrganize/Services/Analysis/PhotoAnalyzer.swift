@@ -1,37 +1,6 @@
-import Accelerate
 import CryptoKit
-import ImageIO
-import Photos
-import UIKit
+import Foundation
 import Vision
-
-protocol PhotoAnalyzing: Sendable {
-    func analyze(_ items: [PhotoItem], progress: @escaping @Sendable (Int, Int) -> Void) async -> AnalysisResult
-    func analyze(_ items: [PhotoItem], access: PhotoAnalysisAccess,
-                 progress: @escaping @Sendable (Int, Int) -> Void) async -> AnalysisResult
-}
-
-struct PhotoAnalysisAccess: Sendable {
-    var requestDownload: @Sendable () async -> Bool = { false }
-    var downloadProgress: @Sendable (Double?) -> Void = { _ in }
-    var originalAvailability: @Sendable (String, Bool) -> Void = { _, _ in }
-    var cachedOriginalAvailability: @Sendable (String, LocalOriginalRecord) -> Void = { _, _ in }
-    var localCheckProgress: @Sendable (Int?) -> Void = { _ in }
-    var cacheRestored: @Sendable (Int) -> Void = { _ in }
-    /// When false (e.g. offline or cellular declined), already-known cloud-only assets
-    /// skip repeated local probes instead of restarting from scratch on every relaunch.
-    var retryCloudAssets: Bool = true
-    /// Delivered progressively after cached blocks load and after each analyzed batch
-    /// so users can start organizing found duplicate/similar groups before full scan ends.
-    var partialGroups: @Sendable ([PhotoGroup]) -> Void = { _ in }
-}
-
-extension PhotoAnalyzing {
-    func analyze(_ items: [PhotoItem], access: PhotoAnalysisAccess,
-                 progress: @escaping @Sendable (Int, Int) -> Void) async -> AnalysisResult {
-        await analyze(items, progress: progress)
-    }
-}
 
 /// An intentionally conservative, on-device prototype. Downloads follow the supplied policy.
 /// Exact matches verify one unedited, non-Live original photo resource. Similarity
@@ -53,9 +22,6 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
         self.visualDistanceOverride = visualDistanceOverride
     }
 
-    // Revision 2 distances are not interchangeable with revision 1. This is a
-    // prototype cutoff, not an Apple-provided accuracy guarantee.
-    private let similarityThreshold: Float = 0.32
     /// Conservative visual gate for exact-duplicate cloud downloads. Two byte-identical
     /// originals have a near-zero feature print distance even from thumbnails; assets with
     /// no same-dimension peer within this distance cannot be exact duplicates.
@@ -65,7 +31,6 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
     /// saved on different days as a similar group from local thumbnails alone.
     private let crossBlockNearDuplicateThreshold: Float = 0.14
     private let temporalWindow: TimeInterval = 2 * 60 * 60
-    private let neighborLimit = 30
     private let batchTargetSize = 120
     private let compactThreshold = 600
     private var concurrentExtractionLimit: Int {
@@ -209,7 +174,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                     guard let record = records[item.id] else { return false }
                     if needsLocalOriginalProbe(record, for: item) || needsFeatureCheck(record) { return false }
                     if burstIDs.contains(item.id), record.feature != nil, record.fingerprintChecked != true,
-                       resources is PhotoKitAnalysisResources { return false }
+                       resources is LocalFingerprintLoading { return false }
                 }
                 return true
             }()
@@ -257,7 +222,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
 
         if processed > 0 {
             progress(processed, items.count)
-            let resumedGroups = buildGroups(hashes: hashes, clusters: allClusters, itemByID: itemByID)
+            let resumedGroups = PhotoGrouping.build(hashes: hashes, clusters: allClusters, itemByID: itemByID)
             if !resumedGroups.isEmpty { access.partialGroups(resumedGroups) }
         }
 
@@ -344,8 +309,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
             var prefetchedFeatures: [String: PhotoFeatureResult] = [:]
             for block in batch {
                 if Task.isCancelled { break }
-                var recent: [FeatureRecord] = []
-                var blockClusters: [[String]] = []
+                var clusterer = SimilarityClusterer(temporalWindow: temporalWindow, visualDistanceOverride: visualDistanceOverride)
                 var blockCompleted = true
 
                 for (offset, item) in block.items.enumerated() {
@@ -370,8 +334,8 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                             record.feature = nil
                             record.featureChecked = false
                         } else if record.fingerprintChecked != true, burstIDs.contains(item.id),
-                                  let kit = resources as? PhotoKitAnalysisResources {
-                            record.fingerprint = await kit.localFingerprint(for: item, access: access)
+                                  let loader = resources as? LocalFingerprintLoading {
+                            record.fingerprint = await loader.localFingerprint(for: item, access: access)
                             if Task.isCancelled { blockCompleted = false; break }
                             record.fingerprintChecked = true
                             records[item.id] = record
@@ -410,7 +374,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                     }
                     if let digest = record.digest { hashes[digest, default: []].append(item.id) }
                     if let feature {
-                        appendSimilarCandidate(item, feature: feature, fingerprint: record.fingerprint, recent: &recent, clusters: &blockClusters)
+                        clusterer.append(item, feature: feature, fingerprint: record.fingerprint)
                     }
                     if !hasUniqueDimensions(item) && record.digest == nil && record.originalNeedsNetwork {
                         cloudOriginalCandidates.insert(item.id)
@@ -419,7 +383,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                     progress(processed, items.count)
                 }
 
-                let meaningful = blockClusters.filter { $0.count > 1 }
+                let meaningful = clusterer.groups
                 allClusters.append(contentsOf: meaningful)
                 if blockCompleted {
                     activeBlocks[block.signature] = PhotoSimilarityBlockCache(
@@ -443,7 +407,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                 dirtySinceCompact = 0
             }
             if !Task.isCancelled {
-                let currentGroups = buildGroups(hashes: hashes, clusters: allClusters, itemByID: itemByID)
+                let currentGroups = PhotoGrouping.build(hashes: hashes, clusters: allClusters, itemByID: itemByID)
                 if !currentGroups.isEmpty { access.partialGroups(currentGroups) }
             }
         }
@@ -490,7 +454,7 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                             blocks: activeBlocks, prunePerAssetIDs: pendingPruneIDs)
         }
 
-        let groups = buildGroups(hashes: hashes, clusters: allClusters, itemByID: itemByID)
+        let groups = PhotoGrouping.build(hashes: hashes, clusters: allClusters, itemByID: itemByID)
         return AnalysisResult(groups: groups, analyzedCount: processed, unavailableCount: unavailable,
                               cloudUnavailableCount: cloudUnavailable)
     }
@@ -677,37 +641,10 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
                 }
             }
             if !unverifiedNearPairs.isEmpty {
-                crossBlockNearClusters.append(contentsOf: connectedComponents(from: unverifiedNearPairs))
+                crossBlockNearClusters.append(contentsOf: PhotoGrouping.connectedComponents(from: unverifiedNearPairs))
             }
         }
         return mutated
-    }
-
-    private func connectedComponents(from pairs: [(String, String)]) -> [[String]] {
-        var edges: [String: [String]] = [:]
-        var nodes: [String] = []
-        var seenNodes = Set<String>()
-        for (a, b) in pairs {
-            if seenNodes.insert(a).inserted { nodes.append(a) }
-            if seenNodes.insert(b).inserted { nodes.append(b) }
-            edges[a, default: []].append(b)
-            edges[b, default: []].append(a)
-        }
-        var visited = Set<String>()
-        var components: [[String]] = []
-        for node in nodes where !visited.contains(node) {
-            var stack = [node]
-            var group: [String] = []
-            visited.insert(node)
-            while let current = stack.popLast() {
-                group.append(current)
-                for next in edges[current] ?? [] where visited.insert(next).inserted {
-                    stack.append(next)
-                }
-            }
-            if group.count >= 2 { components.append(group) }
-        }
-        return components
     }
 
     private func partitionBlocksNewestFirst(_ sortedAscending: [PhotoItem], signatures: [String: String]) -> [TimeBlock] {
@@ -775,528 +712,5 @@ final class PhotoAnalyzer: PhotoAnalyzing, @unchecked Sendable {
             hasher.update(data: Data([0x0A]))
         }
         return hasher.finalize().hexEncoded
-    }
-
-    private func buildGroups(hashes: [String: [String]], clusters: [[String]], itemByID: [String: PhotoItem]) -> [PhotoGroup] {
-        var groups: [PhotoGroup] = []
-        var exactMembers = Set<String>()
-        for (digest, ids) in hashes where ids.count > 1 {
-            let unique = Array(Set(ids))
-            guard unique.count > 1 else { continue }
-            exactMembers.formUnion(unique)
-            groups.append(makeGroup(unique, kind: .duplicate, id: "duplicate-" + digest, items: itemByID))
-        }
-        // A verified duplicate set appears once, in the exact category. Deduplicate any
-        // overlapping cluster keys produced by intra-block + cross-block near-duplicate passes.
-        var seenSimilarKeys = Set<String>()
-        for cluster in clusters {
-            let ids = Array(Set(cluster)).filter { !exactMembers.contains($0) }
-            guard ids.count > 1 else { continue }
-            let key = SHA256.hash(data: Data(ids.sorted().joined(separator: "\n").utf8)).hexEncoded
-            guard seenSimilarKeys.insert(key).inserted else { continue }
-            groups.append(makeGroup(ids, kind: .similar, id: "similar-" + key, items: itemByID))
-        }
-        groups.sort {
-            if $0.kind != $1.kind { return $0.kind == .duplicate }
-            return $0.id < $1.id
-        }
-        return groups
-    }
-
-    private struct FeatureRecord {
-        var item: PhotoItem
-        var feature: VNFeaturePrintObservation
-        var fingerprint: BurstFingerprint?
-        var clusterIndex: Int
-    }
-
-    private func appendSimilarCandidate(
-        _ item: PhotoItem,
-        feature: VNFeaturePrintObservation,
-        fingerprint: BurstFingerprint?,
-        recent: inout [FeatureRecord],
-        clusters: inout [[String]]
-    ) {
-        guard let date = item.createdAt else { return }
-        recent.removeAll { date.timeIntervalSince($0.item.createdAt ?? .distantPast) > temporalWindow }
-        var distances: [String: Float] = [:]
-        var possibleClusters = Set<Int>()
-        for candidate in recent {
-            guard candidate.item.isScreenshot == item.isScreenshot,
-                  hasComparableAspectRatio(item, candidate.item) else { continue }
-            var distance: Float = 0
-            if let override = visualDistanceOverride {
-                guard let d = override(item.id, candidate.item.id, feature, candidate.feature), d.isFinite else { continue }
-                distance = d
-            } else {
-                do {
-                    try feature.computeDistance(&distance, to: candidate.feature)
-                } catch { continue }
-            }
-            let closeBurst = distance > similarityThreshold && fingerprint.map { current in
-                candidate.fingerprint.map { current.matches($0, lhs: item, rhs: candidate.item, distance: distance) } ?? false
-            } == true
-            if distance.isFinite, distance <= similarityThreshold || closeBurst {
-                distances[candidate.item.id] = distance
-                possibleClusters.insert(candidate.clusterIndex)
-            }
-        }
-
-        // Complete-link membership: every existing member must directly match this
-        // image and still be among the 30 recent candidates. A≈B and B≈C never imply
-        // that A≈C. The hard group cap bounds comparisons as well as group size.
-        let matchingClusters = possibleClusters.filter { index in
-            clusters[index].count < neighborLimit && clusters[index].allSatisfy { distances[$0] != nil }
-        }
-        let best = matchingClusters.min { lhs, rhs in
-            let left = clusters[lhs].compactMap { distances[$0] }.reduce(0, +) / Float(clusters[lhs].count)
-            let right = clusters[rhs].compactMap { distances[$0] }.reduce(0, +) / Float(clusters[rhs].count)
-            return left == right ? lhs < rhs : left < right
-        }
-        let index: Int
-        if let best {
-            index = best
-            clusters[index].append(item.id)
-        } else {
-            index = clusters.count
-            clusters.append([item.id])
-        }
-        recent.append(FeatureRecord(item: item, feature: feature, fingerprint: fingerprint, clusterIndex: index))
-        if recent.count > neighborLimit { recent.removeFirst(recent.count - neighborLimit) }
-    }
-
-    private func hasComparableAspectRatio(_ lhs: PhotoItem, _ rhs: PhotoItem) -> Bool {
-        guard lhs.pixelWidth > 0, lhs.pixelHeight > 0, rhs.pixelWidth > 0, rhs.pixelHeight > 0 else { return false }
-        let left = Double(lhs.pixelWidth) / Double(lhs.pixelHeight)
-        let right = Double(rhs.pixelWidth) / Double(rhs.pixelHeight)
-        return abs(log(left / right)) <= log(1.2)
-    }
-
-    private func makeGroup(
-        _ ids: [String], kind: PhotoGroupKind, id: String, items: [String: PhotoItem]
-    ) -> PhotoGroup {
-        let members = ids.compactMap { items[$0] }.sorted { lhs, rhs in
-            if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite }
-            let leftPixels = Double(lhs.pixelWidth) * Double(lhs.pixelHeight)
-            let rightPixels = Double(rhs.pixelWidth) * Double(rhs.pixelHeight)
-            if leftPixels != rightPixels { return leftPixels > rightPixels }
-            if lhs.createdAt != rhs.createdAt { return (lhs.createdAt ?? .distantFuture) < (rhs.createdAt ?? .distantFuture) }
-            return lhs.id < rhs.id
-        }
-        let suggested = members.first!
-        var reason = kind == .duplicate ? "已核对原始文件内容一致。" : "拍摄时间接近，静态画面特征相似。"
-        if suggested.isFavorite {
-            reason += "建议保留已收藏的照片。"
-        } else if members.contains(where: {
-            Double($0.pixelWidth) * Double($0.pixelHeight) < Double(suggested.pixelWidth) * Double(suggested.pixelHeight)
-        }) {
-            reason += "建议保留分辨率较高的一张。"
-        } else if kind == .duplicate {
-            reason += "默认保留一张，请比较后决定。"
-        }
-        if kind == .similar, members.contains(where: \.isLive) {
-            reason += "实况的动作和声音未参与比较。"
-        }
-        return PhotoGroup(id: id, kind: kind, memberIDs: members.map(\.id), suggestedKeepID: suggested.id, reason: reason)
-    }
-}
-
-/// Fast SIMD-prefiltered visual matcher inside a shared-dimension photo bucket.
-/// Uses vDSP L2-normalized dot products to reject obviously distinct pairs in
-/// microseconds, then always verifies finalists with Apple's official computeDistance.
-private enum VisualNearDuplicateMatcher {
-    struct Matches {
-        var gateMatchedIDs: Set<String> = []
-        var nearDuplicatePairs: [(String, String)] = []
-    }
-
-    static func findMatches(
-        items: [PhotoItem],
-        features: [String: VNFeaturePrintObservation],
-        gateThreshold: Float,
-        nearDuplicateThreshold: Float,
-        distanceOverride: PhotoAnalyzer.VisualDistanceOverride? = nil
-    ) -> Matches {
-        var result = Matches()
-        let entries: [(id: String, isScreenshot: Bool, observation: VNFeaturePrintObservation)] = items.compactMap { item in
-            guard let obs = features[item.id] else { return nil }
-            return (item.id, item.isScreenshot, obs)
-        }
-        guard entries.count >= 2 else { return result }
-
-        // Extract normalized float vectors when Vision provides float32 embeddings.
-        let dim = entries[0].observation.elementCount
-        let canUseSIMD = distanceOverride == nil && dim > 0 && entries.allSatisfy {
-            $0.observation.elementType == .float && $0.observation.elementCount == dim && $0.observation.data.count == dim * MemoryLayout<Float>.size
-        }
-
-        if canUseSIMD && entries.count >= 12 {
-            var vectors = [[Float]]()
-            vectors.reserveCapacity(entries.count)
-            for entry in entries {
-                var raw = [Float](repeating: 0, count: dim)
-                _ = raw.withUnsafeMutableBytes { entry.observation.data.copyBytes(to: $0) }
-                var sumSq: Float = 0
-                vDSP_svesq(raw, 1, &sumSq, vDSP_Length(dim))
-                let norm = sqrt(sumSq)
-                if norm > 0 {
-                    var invNorm = 1.0 / norm
-                    vDSP_vsmul(raw, 1, &invNorm, &raw, 1, vDSP_Length(dim))
-                }
-                vectors.append(raw)
-            }
-            // Conservative cosine similarity floor: for Vision Rev2 normalized embeddings,
-            // distance <= 0.24 corresponds to very high cosine similarity; 0.72 safely keeps
-            // every true candidate while rejecting >98% of unrelated photos.
-            let cosineFloor: Float = 0.72
-            for i in 0..<(entries.count - 1) {
-                if Task.isCancelled { break }
-                let left = entries[i]
-                let leftVec = vectors[i]
-                for j in (i + 1)..<entries.count {
-                    let right = entries[j]
-                    guard left.isScreenshot == right.isScreenshot else { continue }
-                    var dot: Float = 0
-                    vDSP_dotpr(leftVec, 1, vectors[j], 1, &dot, vDSP_Length(dim))
-                    guard dot >= cosineFloor else { continue }
-                    var distance: Float = 0
-                    guard (try? left.observation.computeDistance(&distance, to: right.observation)) != nil,
-                          distance.isFinite else { continue }
-                    if distance <= gateThreshold {
-                        result.gateMatchedIDs.insert(left.id)
-                        result.gateMatchedIDs.insert(right.id)
-                    }
-                    if distance <= nearDuplicateThreshold {
-                        result.nearDuplicatePairs.append((left.id, right.id))
-                    }
-                }
-            }
-            return result
-        }
-
-        // Direct Vision distance check for small buckets, non-float embeddings, or deterministic tests.
-        for i in 0..<(entries.count - 1) {
-            if Task.isCancelled { break }
-            let left = entries[i]
-            for j in (i + 1)..<entries.count {
-                let right = entries[j]
-                guard left.isScreenshot == right.isScreenshot else { continue }
-                var distance: Float = 0
-                if let distanceOverride {
-                    guard let d = distanceOverride(left.id, right.id, left.observation, right.observation),
-                          d.isFinite else { continue }
-                    distance = d
-                } else {
-                    guard (try? left.observation.computeDistance(&distance, to: right.observation)) != nil,
-                          distance.isFinite else { continue }
-                }
-                if distance <= gateThreshold {
-                    result.gateMatchedIDs.insert(left.id)
-                    result.gateMatchedIDs.insert(right.id)
-                }
-                if distance <= nearDuplicateThreshold {
-                    result.nearDuplicatePairs.append((left.id, right.id))
-                }
-            }
-        }
-        return result
-    }
-}
-
-struct PhotoDigestResult: Sendable {
-    var digest: String?
-    var needsNetwork: Bool
-    var supported = true
-}
-struct PhotoFeatureResult: @unchecked Sendable {
-    var feature: VNFeaturePrintObservation?
-    var needsNetwork: Bool
-    var fingerprint: BurstFingerprint? = nil
-}
-private typealias DigestResult = PhotoDigestResult
-
-protocol PhotoAnalysisResources: Sendable {
-    func original(for item: PhotoItem, allowNetwork: Bool, access: PhotoAnalysisAccess) async -> PhotoDigestResult
-    func feature(for item: PhotoItem, allowNetwork: Bool, access: PhotoAnalysisAccess) async -> PhotoFeatureResult
-}
-
-final class PhotoKitAnalysisResources: PhotoAnalysisResources, @unchecked Sendable {
-    private let imageManager = PHImageManager()
-    private let resourceManager = PHAssetResourceManager.default()
-    private var assets: [String: PHAsset] = [:]
-
-    init(items: [PhotoItem]) {
-        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: items.map(\.id), options: nil)
-        fetched.enumerateObjects { asset, _, _ in self.assets[asset.localIdentifier] = asset }
-    }
-
-    func original(for item: PhotoItem, allowNetwork: Bool, access: PhotoAnalysisAccess) async -> PhotoDigestResult {
-        guard let asset = assets[item.id], asset.mediaType == .image, !item.isVideo,
-              !item.isLive, !asset.mediaSubtypes.contains(.photoLive) else {
-            return PhotoDigestResult(digest: nil, needsNetwork: false, supported: false)
-        }
-        let resources = PHAssetResource.assetResources(for: asset)
-        guard resources.count == 1, let resource = resources.first, resource.type == .photo else {
-            return PhotoDigestResult(digest: nil, needsNetwork: false, supported: false)
-        }
-        return await contentDigest(for: resource, allowNetwork: allowNetwork, access: access)
-    }
-
-    func feature(for item: PhotoItem, allowNetwork: Bool, access: PhotoAnalysisAccess) async -> PhotoFeatureResult {
-        guard let asset = assets[item.id], asset.mediaType == .image, !item.isVideo, item.createdAt != nil else {
-            return PhotoFeatureResult(feature: nil, needsNetwork: false)
-        }
-        let result = await thumbnail(for: asset, allowNetwork: allowNetwork, access: access)
-        return PhotoFeatureResult(feature: result.image.flatMap(Self.makeFeature), needsNetwork: result.needsNetwork,
-                                  fingerprint: result.image?.cgImage.flatMap(BurstFingerprint.init))
-    }
-    func localFingerprint(for item: PhotoItem, access: PhotoAnalysisAccess) async -> BurstFingerprint? {
-        guard let asset = assets[item.id], !Task.isCancelled else { return nil }
-        let result = await thumbnail(for: asset, allowNetwork: false, access: access)
-        return result.image?.cgImage.flatMap(BurstFingerprint.init)
-    }
-
-    private struct ImageResult { var image: UIImage?; var needsNetwork: Bool }
-
-    private static func needsNetwork(_ error: Error?) -> Bool {
-        guard let error = error as NSError? else { return false }
-        return error.domain == PHPhotosErrorDomain && error.code == PHPhotosError.Code.networkAccessRequired.rawValue
-    }
-
-    private func contentDigest(for resource: PHAssetResource, allowNetwork: Bool,
-                               access: PhotoAnalysisAccess) async -> DigestResult {
-        let waiter = PhotoAnalysisRequest<DigestResult>()
-        let stream = PhotoContentDigest()
-        if allowNetwork { access.downloadProgress(0) }
-        defer { if allowNetwork { access.downloadProgress(nil) } }
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                waiter.install(continuation)
-                guard !Task.isCancelled, !waiter.isFinished else {
-                    waiter.cancel()
-                    return
-                }
-                let options = PHAssetResourceRequestOptions()
-                options.isNetworkAccessAllowed = allowNetwork
-                if allowNetwork { options.progressHandler = { access.downloadProgress($0) } }
-                let requestID = resourceManager.requestData(for: resource, options: options) { chunk in
-                    stream.append(chunk)
-                } completionHandler: { error in
-                    waiter.finish(DigestResult(digest: error == nil ? stream.finish() : nil,
-                                               needsNetwork: Self.needsNetwork(error)))
-                }
-                waiter.setCancellation { [resourceManager] in
-                    resourceManager.cancelDataRequest(requestID)
-                }
-            }
-        } onCancel: {
-            waiter.cancel()
-        } ?? DigestResult(digest: nil, needsNetwork: false)
-    }
-
-    /// Prefers locally cached thumbnails (even degraded iCloud previews >= 64px) when
-    /// allowNetwork is false, so Optimize iPhone Storage libraries compute Vision feature
-    /// prints immediately with zero iCloud downloads.
-    private func thumbnail(for asset: PHAsset, allowNetwork: Bool, access: PhotoAnalysisAccess) async -> ImageResult {
-        let waiter = PhotoAnalysisRequest<ImageResult>()
-        let fallbackLock = NSLock()
-        var bestLocalThumbnail: UIImage?
-        if allowNetwork { access.downloadProgress(0) }
-        defer { if allowNetwork { access.downloadProgress(nil) } }
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                waiter.install(continuation)
-                guard !Task.isCancelled, !waiter.isFinished else {
-                    waiter.cancel()
-                    return
-                }
-                let options = PHImageRequestOptions()
-                options.isNetworkAccessAllowed = allowNetwork
-                if allowNetwork {
-                    options.progressHandler = { value, _, _, _ in access.downloadProgress(value) }
-                }
-                options.isSynchronous = false
-                options.deliveryMode = allowNetwork ? .highQualityFormat : .opportunistic
-                options.resizeMode = .fast
-                options.version = .current
-                let requestID = imageManager.requestImage(
-                    for: asset,
-                    targetSize: CGSize(width: 384, height: 384),
-                    contentMode: .aspectFit,
-                    options: options
-                ) { image, info in
-                    let isCancelled = (info?[PHImageCancelledKey] as? Bool) == true
-                    if isCancelled {
-                        waiter.finish(ImageResult(image: nil, needsNetwork: false))
-                        return
-                    }
-                    let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) == true
-                    if isDegraded {
-                        if let image, Self.isUsableForVision(image) {
-                            fallbackLock.lock()
-                            if let existing = bestLocalThumbnail {
-                                if Self.pixelArea(image) > Self.pixelArea(existing) { bestLocalThumbnail = image }
-                            } else {
-                                bestLocalThumbnail = image
-                            }
-                            fallbackLock.unlock()
-                        }
-                        return
-                    }
-                    if let image {
-                        waiter.finish(ImageResult(image: image, needsNetwork: false))
-                        return
-                    }
-                    fallbackLock.lock()
-                    let fallback = bestLocalThumbnail
-                    fallbackLock.unlock()
-                    if let fallback {
-                        // Local thumbnail is sufficient for Vision FeaturePrint; avoid iCloud download.
-                        waiter.finish(ImageResult(image: fallback, needsNetwork: false))
-                        return
-                    }
-                    let requiresCloud = Self.needsNetwork(info?[PHImageErrorKey] as? Error)
-                        || (info?[PHImageResultIsInCloudKey] as? Bool) == true
-                    waiter.finish(ImageResult(image: nil, needsNetwork: requiresCloud))
-                }
-                waiter.setCancellation { [imageManager] in
-                    imageManager.cancelImageRequest(requestID)
-                }
-            }
-        } onCancel: {
-            waiter.cancel()
-        } ?? ImageResult(image: nil, needsNetwork: false)
-    }
-
-    private static func isUsableForVision(_ image: UIImage) -> Bool {
-        guard let cg = image.cgImage else { return false }
-        return min(cg.width, cg.height) >= 64
-    }
-
-    private static func pixelArea(_ image: UIImage) -> Int {
-        guard let cg = image.cgImage else { return 0 }
-        return cg.width * cg.height
-    }
-
-    static func makeFeature(from image: UIImage) -> VNFeaturePrintObservation? {
-        autoreleasepool {
-            guard let cgImage = image.cgImage else { return nil }
-            let request = VNGenerateImageFeaturePrintRequest()
-            request.revision = VNGenerateImageFeaturePrintRequestRevision2
-            request.imageCropAndScaleOption = .scaleFit
-            #if targetEnvironment(simulator)
-            // Some Simulator runtimes cannot create the Espresso accelerator context.
-            // Keep the same model and threshold; only its execution device changes.
-            request.usesCPUOnly = true
-            #endif
-            let handler = VNImageRequestHandler(
-                cgImage: cgImage, orientation: image.imageOrientation.analysisOrientation, options: [:]
-            )
-            do {
-                try handler.perform([request])
-                return request.results?.first
-            } catch {
-                return nil
-            }
-        }
-    }
-}
-
-/// Handles completion-before-ID and cancellation-before-continuation races. Photos
-/// may call back after cancellation, so completion is idempotent and lock-protected.
-private final class PhotoAnalysisRequest<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Value?, Never>?
-    private var completed = false
-    private var cancelled = false
-    private var value: Value?
-    private var cancellation: (() -> Void)?
-
-    var isFinished: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return completed
-    }
-
-    func install(_ continuation: CheckedContinuation<Value?, Never>) {
-        lock.lock()
-        if completed {
-            let result = value
-            lock.unlock()
-            continuation.resume(returning: result)
-        } else {
-            self.continuation = continuation
-            lock.unlock()
-        }
-    }
-
-    func finish(_ result: Value?) {
-        lock.lock()
-        guard !completed else { lock.unlock(); return }
-        completed = true
-        value = result
-        let continuation = self.continuation
-        self.continuation = nil
-        cancellation = nil
-        lock.unlock()
-        continuation?.resume(returning: result)
-    }
-
-    func setCancellation(_ cancellation: @escaping () -> Void) {
-        lock.lock()
-        let shouldCancel = cancelled
-        if !completed { self.cancellation = cancellation }
-        lock.unlock()
-        if shouldCancel { cancellation() }
-    }
-
-    func cancel() {
-        lock.lock()
-        guard !completed else { lock.unlock(); return }
-        cancelled = true
-        completed = true
-        let continuation = self.continuation
-        self.continuation = nil
-        let cancellation = self.cancellation
-        self.cancellation = nil
-        lock.unlock()
-        cancellation?()
-        continuation?.resume(returning: nil)
-    }
-}
-
-private final class PhotoContentDigest: @unchecked Sendable {
-    private let lock = NSLock()
-    private var hasher = SHA256()
-    private var byteCount = 0
-
-    func append(_ data: Data) {
-        lock.lock()
-        defer { lock.unlock() }
-        hasher.update(data: data)
-        byteCount += data.count
-    }
-
-    func finish() -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard byteCount > 0 else { return nil }
-        return hasher.finalize().hexEncoded
-    }
-}
-
-extension UIImage.Orientation {
-    var analysisOrientation: CGImagePropertyOrientation {
-        switch self {
-        case .up: .up
-        case .down: .down
-        case .left: .left
-        case .right: .right
-        case .upMirrored: .upMirrored
-        case .downMirrored: .downMirrored
-        case .leftMirrored: .leftMirrored
-        case .rightMirrored: .rightMirrored
-        @unknown default: .up
-        }
     }
 }

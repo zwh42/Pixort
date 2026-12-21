@@ -33,7 +33,7 @@ enum VisionContentDetector {
 
     static func classify(_ source: CGImage, orientation: CGImagePropertyOrientation = .up) async -> PhotoContentClassification? {
         guard let cgImage = Self.normalized(source) else { return nil }
-        // Public, on-device APIs supported by the deployment target (iOS 18).
+        // Public, on-device APIs for on-device classification.
         // https://developer.apple.com/documentation/vision/vndetectfacerectanglesrequest
         // https://developer.apple.com/documentation/vision/vndetecthumanrectanglesrequest
         let faces = VNDetectFaceRectanglesRequest(); faces.revision = VNDetectFaceRectanglesRequestRevision3
@@ -67,4 +67,3 @@ enum VisionContentDetector {
         } onCancel: { for request in requests { request.cancel() } }
     }
 }
-

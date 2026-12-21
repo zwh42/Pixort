@@ -199,7 +199,9 @@ struct AppSnapshotWriter: Sendable {
             let object = try encoder.encode([id: record])
             fresh.append((id, record, object.subdata(in: (object.startIndex + 1)..<(object.endIndex - 1))))
         }
-        cache.withLock { cache in for (id, record, json) in fresh { cache[id] = (record, json) } }
+        cache.withLock { [fresh] cache in
+            for (id, record, json) in fresh { cache[id] = (record, json) }
+        }
         return fragments + fresh.map(\.2)
     }
 

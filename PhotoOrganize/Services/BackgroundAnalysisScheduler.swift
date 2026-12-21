@@ -3,21 +3,6 @@ import OSLog
 import Photos
 import UIKit
 
-/// A single store is shared by UI and background launches. In particular, a
-/// background launch must not depend on WindowGroup's .task ever being called.
-@MainActor
-final class PhotoAppRuntime {
-    static let shared = PhotoAppRuntime()
-    private var loading: Task<AppStore, Never>?
-
-    func store() async -> AppStore {
-        if let loading { return await loading.value }
-        let task = Task { await PhotoOrganizeApp.makeStore() }
-        loading = task
-        return await task.value
-    }
-}
-
 @MainActor
 final class BackgroundAnalysisScheduler {
     static let shared = BackgroundAnalysisScheduler()
@@ -25,7 +10,7 @@ final class BackgroundAnalysisScheduler {
     private var registered = false
     private let logger = Logger(subsystem: "com.photoorganize.prototype", category: "BackgroundAnalysis")
 
-    func register() {
+    func register(run: @escaping @MainActor @Sendable () async -> Bool) {
         guard !registered else { return }
         registered = true
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.identifier, using: .main) { task in
@@ -35,19 +20,7 @@ final class BackgroundAnalysisScheduler {
                 // Requests are one-shot. Keep an opportunity for future library changes.
                 self.schedule()
                 guard !Task.isCancelled else { execution.finish(success: false); return }
-                let store = await PhotoAppRuntime.shared.store()
-                guard !Task.isCancelled, store.automaticAnalysisEnabled else {
-                    if !store.automaticAnalysisEnabled { self.cancel() }
-                    execution.finish(success: false)
-                    return
-                }
-                guard !ProcessInfo.processInfo.isLowPowerModeEnabled,
-                      ProcessInfo.processInfo.thermalState != .serious,
-                      ProcessInfo.processInfo.thermalState != .critical else {
-                    execution.finish(success: false)
-                    return
-                }
-                let success = await store.performBackgroundAnalysis()
+                let success = await run()
                 execution.finish(success: success)
             }
             execution.install(worker)
@@ -62,8 +35,9 @@ final class BackgroundAnalysisScheduler {
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         request.requiresNetworkConnectivity = false
         request.requiresExternalPower = true
-        do { try BGTaskScheduler.shared.submit(request) }
-        catch { logger.debug("Unable to schedule photo analysis: \(error.localizedDescription, privacy: .public)") }
+        BGTaskScheduler.shared.submitTaskRequest(request) { [logger] error in
+            if let error { logger.debug("Unable to schedule photo analysis: \(error.localizedDescription, privacy: .public)") }
+        }
     }
 
     func cancel() { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.identifier) }

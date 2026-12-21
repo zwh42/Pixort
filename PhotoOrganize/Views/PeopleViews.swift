@@ -171,7 +171,7 @@ struct FaceLabelView: View {
             defer { loading = false }
             guard !store.isProtected(photo.id), photo.demoResource == nil,
                   let image = await store.preview(for: photo, size: CGSize(width: 768, height: 768), allowNetwork: false) else { return }
-            let detected = await VisionSorting.shared.faces(in: image)
+            let detected = await store.vision.faces(in: image)
             if !Task.isCancelled { faces = detected }
         }
         .sheet(isPresented: $naming) {
@@ -299,7 +299,7 @@ private struct FaceSearchView: View {
             guard !Task.isCancelled else { return }
             queue = ids
         }
-        guard let queue, let reference = await VisionSorting.shared.reference(for: face) else { return }
+        guard let queue, let reference = await store.vision.reference(for: face) else { return }
         for id in queue.dropFirst(cursor).prefix(30) {
             guard !Task.isCancelled, phase == .active, !store.isProtected(anchor.id), store.hasPhoto(anchor.id) else { return }
             guard SortingEnergy.permitsAnalysis else { paused = true; return }
@@ -307,7 +307,7 @@ private struct FaceSearchView: View {
             if id != anchor.id, let photo = store.photo(id), !store.isProtected(id),
                photo.personNames?.contains(name) != true,
                let image = await store.preview(for: photo, size: CGSize(width: 768, height: 768), allowNetwork: false),
-               let (candidate, distance) = await VisionSorting.shared.closest(to: reference, in: image),
+               let (candidate, distance) = await store.vision.closest(to: reference, in: image),
                !Task.isCancelled, !store.isProtected(id),
                !store.origins.marks(for: id, source: store.source).contains(where: { $0.matches(candidate.bounds) }) {
                 results.append(Match(photo: photo, face: candidate, distance: distance))

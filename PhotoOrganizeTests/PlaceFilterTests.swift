@@ -190,7 +190,7 @@ final class PlaceFilterTests: XCTestCase {
 
     func testPendingPlaceCheckAgreesWithTheRankedBatchWithoutRankingEverything() {
         var index = PhotoPlaceIndex()
-        var a = PhotoItem(id: "a", latitude: 22.5, longitude: 113.9), c = PhotoItem(id: "c", latitude: 31.2, longitude: 121.4)
+        let a = PhotoItem(id: "a", latitude: 22.5, longitude: 113.9), c = PhotoItem(id: "c", latitude: 31.2, longitude: 121.4)
         let b = PhotoItem(id: "b")
         XCTAssertTrue(index.hasPending(in: [b, c, a]))
         XCTAssertEqual(index.pending(in: [b, c, a]).map(\.id), ["a", "c"])

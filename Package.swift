@@ -8,7 +8,9 @@ let package = Package(
     platforms: [.iOS("27.0"), .macOS(.v14)],
     products: [.library(name: "PhotoOrganizeCore", targets: ["PhotoOrganize"])],
     targets: [
-        .target(name: "PhotoOrganize", path: "PhotoOrganize/Domain", resources: [.process("Localization"), .process("Geography")]),
+        .target(name: "PhotoOrganize", path: "PhotoOrganize",
+                exclude: ["App", "Application", "Services", "Views", "Resources"],
+                resources: [.process("Domain/Localization"), .process("Domain/Geography")]),
         .testTarget(name: "PhotoOrganizeCoreTests", dependencies: ["PhotoOrganize"], path: "PhotoOrganizeTests", resources: [.process("Fixtures")])
     ]
 )

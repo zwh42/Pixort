@@ -85,7 +85,7 @@ struct GroupPreviewView: View {
             for photo in photos {
                 guard !Task.isCancelled, SortingEnergy.permitsAnalysis,
                       let image = await store.preview(for: photo, size: CGSize(width: 640, height: 640), allowNetwork: false),
-                      let score = await VisionSorting.shared.assess(image) else { return }
+                      let score = await store.vision.assess(image) else { return }
                 scores[photo.id] = score
             }
             if !Task.isCancelled { suggestion = ShotQuality.recommendation(scores) }
@@ -270,7 +270,7 @@ struct MediaFacts: View {
             .task(id: photo.id) {
                 formats = nil
                 guard store.source == .system else { return }
-                let value = await store.library.resourceFormats(photo.id)
+                let value = await store.media.resourceFormats(photo.id)
                 if !Task.isCancelled { formats = value }
             }
     }
