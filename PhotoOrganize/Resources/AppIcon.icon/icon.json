@@ -1,12 +1,13 @@
 {
-  "fill" : { "solid" : "srgb:0.976,0.961,0.910,1" },
+  "fill" : { "solid" : "srgb:0.870,0.913,0.929,1" },
   "groups" : [
     {
-      "name" : "Ink photos",
+      "name" : "Twin-lens camera",
       "layers" : [
         {
-          "image-name" : "InkPhotos.png",
-          "name" : "Photo collage",
+          "image-name" : "TwinLensCamera.png",
+          "name" : "Camera",
+          "position" : { "scale" : 1.64, "translation-in-points" : [0, 0] },
           "glass" : false
         }
       ],
