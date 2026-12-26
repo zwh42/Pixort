@@ -34,6 +34,8 @@ struct ScopeView: View {
         _targetCount = State(initialValue: initialSession?.roundSize ?? 20)
     }
 
+    private let rowInsets = EdgeInsets(top: 5, leading: 18, bottom: 5, trailing: 18)
+
     private var remaining: Int {
         guard let progress = store.session?.swipeProgress else { return 0 }
         return progress.total - progress.seen
@@ -55,7 +57,9 @@ struct ScopeView: View {
             Group {
                 savedSelections
                 filters(summary)
+                    .listRowInsets(rowInsets)
                 categories(summary)
+                    .listRowInsets(rowInsets)
                 presets
                 if !hasFilters && remaining == 0 && store.swipeReviewIDs.isEmpty {
                     featuredPool
@@ -149,7 +153,7 @@ struct ScopeView: View {
                 if remaining > 0 {
                     Button(action: onStart) {
                         KachaPropertyRow(symbol: "arrow.turn.down.right", title: L("接着看"),
-                                         value: L("还有 %@ 张没看", String(remaining)), badgeTone: .accent)
+                                         value: L("还有 %@ 张没看", String(remaining)))
                     }.accessibilityIdentifier("home.resume")
                 }
                 if pending > 0 {
@@ -163,32 +167,26 @@ struct ScopeView: View {
     }
 
     private func filters(_ summary: ScopePreviewSummary?) -> some View {
-        let info = summary?.photoInfo ?? scope.photoInfoSummary()
+        let info = summary?.photoInfo ?? scope.photoInfoSummary(includingPlace: false)
         return Section {
             Button { sheet = .info } label: {
-                KachaPropertyRow(symbol: PhotoInfoField.pickerSymbol, title: L("照片信息"), value: "",
-                                 subtitle: info.isEmpty ? L("地点、设备、镜头、格式等") : info,
-                                 badgeTone: info.isEmpty ? .neutral : .warm)
+                KachaPropertyRow(symbol: PhotoInfoField.pickerSymbol, title: L("照片信息"), value: info)
             }.accessibilityIdentifier("scope.info")
             Button { sheet = .location } label: {
-                KachaPropertyRow(symbol: "mappin.and.ellipse", title: L("地点"), value: scope.place?.title ?? L("全部地点"),
-                                 badgeTone: scope.place != nil ? .accent : .neutral)
+                KachaPropertyRow(symbol: "mappin.and.ellipse", title: L("地点"), value: scope.place?.title)
             }.accessibilityIdentifier("scope.location")
             Button { sheet = .origins } label: {
-                KachaPropertyRow(symbol: "camera", title: L("设备与来源"), value: scope.filterSummary,
-                                 badgeTone: scope.filterSummary != L("不限") ? .accent : .neutral)
+                KachaPropertyRow(symbol: "camera", title: L("设备与来源"), value: scope.sourceSummary)
             }.accessibilityIdentifier("scope.origins")
             Button { sheet = .people } label: {
-                KachaPropertyRow(symbol: "person.crop.square", title: L("已标记人物"),
-                                 value: scope.personName ?? L("不限"), badgeTone: scope.personName == nil ? .neutral : .accent)
+                KachaPropertyRow(symbol: "person.crop.square", title: L("已标记人物"), value: scope.personName)
             }.accessibilityIdentifier("scope.people")
             Button { sheet = .dates } label: {
-                KachaPropertyRow(symbol: "calendar", title: L("时间"), value: dateLabel,
-                                 badgeTone: scope.startDate != nil ? .accent : .neutral)
+                KachaPropertyRow(symbol: "calendar", title: L("时间"), value: dateLabel)
             }.accessibilityIdentifier("scope.dates")
         } header: {
             HStack {
-                KachaSectionTitle(title: L("选择整理范围"), font: .headline)
+                KachaSectionTitle(title: L("选择整理范围"))
                 Spacer()
                 if hasFilters {
                     Button(L("清除所有筛选")) {
@@ -215,16 +213,9 @@ struct ScopeView: View {
                 Text(L("人物由本机识别，不能读取系统人物姓名。分类可能重叠；未检出人物不代表绝对无人。"))
                     .font(.footnote).foregroundStyle(KachaPalette.secondary)
             } label: {
-                HStack(spacing: 12) {
-                    if !typeSize.isAccessibilitySize {
-                        KachaIconBadge(symbol: "sparkles", tone: scope.category.isContent ? .accent : .neutral, size: 28)
-                    }
-                    Text(L("按照片内容")).font(.subheadline.weight(.medium))
-                    Spacer()
-                    if scope.category.isContent {
-                        Text(scope.category.title).font(.footnote.weight(.medium)).foregroundStyle(KachaPalette.accent)
-                    }
-                }.frame(minHeight: 42).accessibilityIdentifier("scope.contentTypes")
+                KachaPropertyRow(symbol: "photo.on.rectangle.angled", title: L("按照片内容"),
+                                 value: scope.category.isContent ? scope.category.title : nil, showsChevron: false)
+                    .accessibilityIdentifier("scope.contentTypes")
             }
             categoryRow(.screenshots, summary: summary)
             categoryRow(.similar, summary: summary)
@@ -234,16 +225,10 @@ struct ScopeView: View {
                     categoryRow(category, summary: summary)
                 }
             } label: {
-                HStack(spacing: 12) {
-                    if !typeSize.isAccessibilitySize {
-                        KachaIconBadge(symbol: "square.stack.3d.up", tone: PhotoCategory.mediaCategories.contains(scope.category) ? .accent : .neutral, size: 28)
-                    }
-                    Text(L("其他照片类型")).font(.subheadline.weight(.medium))
-                    Spacer()
-                    if PhotoCategory.mediaCategories.contains(scope.category) {
-                        Text(scope.category.title).font(.footnote.weight(.medium)).foregroundStyle(KachaPalette.accent)
-                    }
-                }.frame(minHeight: 42).accessibilityIdentifier("scope.types")
+                KachaPropertyRow(symbol: "square.stack.3d.up", title: L("其他照片类型"),
+                                 value: PhotoCategory.mediaCategories.contains(scope.category) ? scope.category.title : nil,
+                                 showsChevron: false)
+                    .accessibilityIdentifier("scope.types")
             }
         } header: { KachaSectionTitle(title: L("内容与类型")) }
     }
@@ -278,7 +263,7 @@ struct ScopeView: View {
                 }.pickerStyle(.segmented).accessibilityIdentifier("scope.batch")
             }
             Button {
-                name = scope.category.title + (preset == .custom ? "" : " · " + preset.title)
+                name = preset == .custom ? scope.category.title : "\(scope.category.title) \(preset.title)"
                 naming = true
             } label: {
                 Label(L("固定到首页"), systemImage: "pin")
@@ -360,8 +345,8 @@ struct ScopeView: View {
                 Text(L("%@ 项照片", count.map(String.init) ?? "—"))
                     .font(.subheadline.weight(.semibold)).monospacedDigit()
                     .contentTransition(.numericText()).accessibilityIdentifier("scope.photoCount")
-                if !large || count == 0 {
-                    Text(count == 0 ? L("没有可滑动的照片，请调整筛选条件。") : L("左滑待删，右滑保留"))
+                if count == 0 {
+                    Text(L("没有可滑动的照片，请调整筛选条件。"))
                         .font(.caption).foregroundStyle(KachaPalette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -372,12 +357,8 @@ struct ScopeView: View {
                 else if remaining > 0 || !store.swipeReviewIDs.isEmpty { replacing = true }
                 else { begin() }
             } label: {
-                HStack(spacing: 6) {
-                    Text(resume ? L("继续滑动") : L("开始清理"))
-                    if !large {
-                        Image(systemName: "arrow.right").font(.caption.weight(.bold)).accessibilityHidden(true)
-                    }
-                }.frame(maxWidth: large ? .infinity : nil)
+                Text(resume ? L("继续滑动") : L("开始清理"))
+                    .frame(maxWidth: large ? .infinity : nil)
             }
             .buttonStyle(KachaButtonStyle(emphasis: .primary)).layoutPriority(1)
             .disabled((count ?? 0) == 0)
@@ -387,8 +368,8 @@ struct ScopeView: View {
         .kachaDock()
     }
 
-    private var dateLabel: String {
-        guard let start = scope.startDate, let end = scope.endDate else { return L("全部时间") }
+    private var dateLabel: String? {
+        guard let start = scope.startDate, let end = scope.endDate else { return nil }
         return "\(LDate(start)) — \(LDate(end))"
     }
 
@@ -399,24 +380,16 @@ struct ScopeView: View {
             scope.category = category
         } label: {
             HStack(spacing: 12) {
-                if !typeSize.isAccessibilitySize {
-                    Image(systemName: categoryIcon(category))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(selected ? KachaPalette.onAccent : KachaPalette.secondary)
-                        .frame(width: 28, height: 28)
-                        .background(selected ? KachaPalette.accent : KachaPalette.surface,
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .accessibilityHidden(true)
-                }
+                KachaRowIcon(symbol: categoryIcon(category))
                 (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                  : AnyLayout(HStackLayout(spacing: 10))) {
                     Text(category.title)
-                        .font(.subheadline.weight(selected ? .semibold : .regular))
+                        .font(.body)
                         .foregroundStyle(KachaPalette.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                     ScopeCategoryCount(category: category, count: summary?.categoryCounts[category])
-                        .font(.footnote.weight(selected ? .semibold : .regular)).monospacedDigit()
+                        .font(.subheadline).monospacedDigit()
                         .foregroundStyle(selected ? KachaPalette.accent : KachaPalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -426,11 +399,10 @@ struct ScopeView: View {
                     .opacity(selected ? 1 : 0)
                     .accessibilityHidden(true)
             }
-            .frame(minHeight: 42).padding(.vertical, 1)
+            .frame(minHeight: 44).contentShape(Rectangle())
         }
         .accessibilityIdentifier("category.\(category.rawValue)")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .listRowBackground(selected ? KachaPalette.accentSoft : KachaPalette.glassRow)
     }
 
     private func categoryIcon(_ category: PhotoCategory) -> String {
@@ -485,14 +457,17 @@ private struct ScopePresetLabel: View {
     let selected: Bool
 
     var body: some View {
-        HStack(spacing: 5) {
-            if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+        HStack(spacing: 4) {
+            Image(systemName: "checkmark")
+                .font(.caption.weight(.bold)).opacity(selected ? 1 : 0)
+                .accessibilityHidden(true)
             Text(option.title)
         }
-        .font(.subheadline.weight(selected ? .semibold : .regular))
-        .foregroundStyle(selected ? KachaPalette.warm : KachaPalette.ink)
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(selected ? KachaPalette.accent : KachaPalette.ink)
         .padding(.horizontal, 4).padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: 44)
-        .background(selected ? KachaPalette.warmSoft : KachaPalette.surface, in: Capsule())
+        .background(selected ? KachaPalette.accentSoft : Color.clear, in: .rect(cornerRadius: 12))
+        .contentShape(Rectangle())
     }
 }

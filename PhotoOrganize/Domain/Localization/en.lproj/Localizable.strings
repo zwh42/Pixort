@@ -795,8 +795,6 @@
 "已标记人物" = "People You Tagged";
 "已检查 %@ 张" = "Checked %@ photos";
 "已检查完可用照片" = "Finished checking available photos";
-"建议对比这张 · 人脸拍摄质量较高" = "Worth a look · Higher face capture quality";
-"建议对比这张 · 细节较清晰" = "Worth a look · Sharper detail";
 "恢复已忽略的相似组（%@）" = "Restore ignored groups (%@)";
 "手动标记人物" = "Tag a person manually";
 "打开整理卡片的照片详情，点人物图标，为照片中的人命名。只显示你在图甄中确认的人物。" = "Open a photo from a sorting card and tap the person icon to give someone a name. Only people you confirm in Pixort appear here.";
@@ -831,7 +829,7 @@
 "任务名称" = "Task name";
 "再看 %@ 张" = "Another %@";
 "加入旅行相册" = "Add to Travel";
-"加入相册 · %@ 张" = "Add to Album · %@";
+"将 %@ 张照片加入相册" = "Add %@ photos to album";
 "历年今天" = "On This Day";
 "取消固定" = "Unpin";
 "只从本轮保留项中挑选。收藏优先，最多在本机评估 24 张预览。" = "Choose from your keeps. Favorites come first. Up to 24 previews are assessed on this device.";

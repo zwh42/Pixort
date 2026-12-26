@@ -232,7 +232,7 @@ private struct PhotoInfoTabs: View {
                             .frame(height: 22)
                             .foregroundStyle(filtered ? KachaPalette.warm : KachaPalette.indigo)
                         Text(item.title)
-                            .font(.caption.weight(active || filtered ? .semibold : .medium))
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(KachaPalette.ink)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
@@ -289,7 +289,7 @@ private struct PhotoInfoRow: View {
                 layout {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(option.title)
-                            .font(.subheadline.weight(selected ? .semibold : .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(KachaPalette.ink)
                         if !option.context.isEmpty {
                             Text(option.context).font(.caption).foregroundStyle(KachaPalette.secondary)

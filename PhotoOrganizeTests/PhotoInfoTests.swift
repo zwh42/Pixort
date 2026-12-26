@@ -108,6 +108,16 @@ final class PhotoInfoTests: XCTestCase {
         XCTAssertEqual(draft, original)
     }
 
+    func testFilterSummaryShowsLocationAndCameraOnlyOnce() {
+        let photo = PhotoItem(id: "a", camera: wide)
+        var draft = PhotoScope(cameraKeys: [wide.key], place: PhotoPlaceScope(query: "上海"))
+        XCTAssertEqual(draft.photoInfoSummary(example: photo, includingPlace: false), wide.title)
+        XCTAssertTrue(draft.photoInfoSummary(example: photo).contains("上海"))
+        XCTAssertNil(draft.sourceSummary)
+        draft.favoriteFilter = .only
+        XCTAssertEqual(draft.sourceSummary, draft.favoriteFilter?.title)
+    }
+
     func testCustomPlaceQueryCanBeClearedWithoutLosingCamera() throws {
         let photos = [PhotoItem(id: "a", camera: wide, place: PhotoPlace(names: [PlaceName(level: .city, name: "杭州")])),
                       PhotoItem(id: "b", camera: wide)]

@@ -14,17 +14,7 @@ struct KachaAmbientBackdrop: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            if reduceTransparency {
-                KachaPalette.canvas
-            } else {
-                MeshGradient(width: 3, height: 3,
-                    points: [[0, 0], [0.5, 0], [1, 0],
-                             [0, 0.5], [0.48, 0.56], [1, 0.5],
-                             [0, 1], [0.5, 1], [1, 1]],
-                    colors: [KachaPalette.ice, KachaPalette.canvas, KachaPalette.pearl,
-                             KachaPalette.sky, KachaPalette.ice, KachaPalette.honey,
-                             KachaPalette.ice, KachaPalette.pearl, KachaPalette.canvas])
-            }
+            KachaPalette.canvas
 
             if let store, store.photoBackdropEnabled, !reduceTransparency {
                 if let custom = store.customBackdropImage {

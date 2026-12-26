@@ -240,7 +240,7 @@ struct ScopePreviewInput: Sendable {
         boundary.category = .all
         let dateBounds = PhotoScope.DateBounds(startDate: boundary.startDate, endDate: boundary.endDate, calendar: calendar)
         let candidates = items.filter { boundary.contains($0, groups: [], dateBounds: dateBounds) }
-        if scope.hasPhotoInfo { summary.photoInfo = scope.photoInfoSummary(example: candidates.first) }
+        if scope.hasPhotoInfo { summary.photoInfo = scope.photoInfoSummary(example: candidates.first, includingPlace: false) }
         // Count all 16 non-group categories in one linear pass instead of 16 sweeps.
         var allCount = 0, screenshots = 0, nonScreenshots = 0
         var people = 0, noPeople = 0, pets = 0, food = 0, nature = 0, textDocs = 0, unclassified = 0

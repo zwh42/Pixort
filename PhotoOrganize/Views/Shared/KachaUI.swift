@@ -18,11 +18,9 @@ enum KachaPalette {
         })
     }
 
-    static let canvas = dynamic(light: 0xE5EBEB, dark: 0x172129)
-    static let sky = dynamic(light: 0x9BC8DE, dark: 0x23445B)
+    static let canvas = dynamic(light: 0xF1F4F6, dark: 0x11171C)
     static let ice = dynamic(light: 0xD7EAF3, dark: 0x263A46)
     static let pearl = dynamic(light: 0xF3F2E9, dark: 0x292E30)
-    static let honey = dynamic(light: 0xE8C678, dark: 0x58482F)
     static let elevated = dynamic(light: 0xFCFDFD, dark: 0x292F35)
     static let glassRow = dynamic(light: 0xFFFFFF, lightAlpha: 0.72, dark: 0x242C33, darkAlpha: 0.87)
     static let surface = dynamic(light: 0xE4EAEB, dark: 0x343D44)
@@ -30,7 +28,6 @@ enum KachaPalette {
     static let secondary = dynamic(light: 0x43515B, dark: 0xC5D0D7)
     static let tertiary = dynamic(light: 0x596770, dark: 0xA9B5BD)
     static let rule = dynamic(light: 0x354954, lightAlpha: 0.15, dark: 0xDFEDF4, darkAlpha: 0.15)
-    static let rim = dynamic(light: 0xFFFFFF, lightAlpha: 0.90, dark: 0xDFEFF9, darkAlpha: 0.33)
     static let hairline = dynamic(light: 0x344853, lightAlpha: 0.12, dark: 0xDBEAF4, darkAlpha: 0.18)
     static let shadow = dynamic(light: 0x394858, lightAlpha: 0.12, dark: 0x000509, darkAlpha: 0.26)
 
@@ -81,7 +78,7 @@ enum KachaHaptics {
 
 /// Crisp monochromatic / tinted architectural icon badge.
 struct KachaIconBadge: View {
-    enum Tone { case neutral, accent, indigo, warm, danger }
+    enum Tone { case neutral, indigo, warm }
     let symbol: String
     var tone: Tone = .neutral
     var size: CGFloat = 34
@@ -89,20 +86,16 @@ struct KachaIconBadge: View {
     private var background: Color {
         switch tone {
         case .neutral: KachaPalette.surface
-        case .accent: KachaPalette.accentSoft
         case .indigo: KachaPalette.indigoSoft
         case .warm: KachaPalette.warmSoft
-        case .danger: KachaPalette.dangerSoft
         }
     }
 
     private var foreground: Color {
         switch tone {
         case .neutral: KachaPalette.ink
-        case .accent: KachaPalette.accent
         case .indigo: KachaPalette.indigo
         case .warm: KachaPalette.warm
-        case .danger: KachaPalette.danger
         }
     }
 
@@ -117,23 +110,13 @@ struct KachaIconBadge: View {
     }
 }
 
-/// A light-catching edge lets a still content panel pick up the canvas colors.
 struct KachaCardModifier: ViewModifier {
     let cornerRadius: CGFloat
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background {
-                shape.fill(reduceTransparency ? KachaPalette.elevated : KachaPalette.glassRow)
-            }
-            .overlay {
-                shape.strokeBorder(LinearGradient(colors: [KachaPalette.rim, KachaPalette.hairline, KachaPalette.rim],
-                                                  startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-            .shadow(color: KachaPalette.shadow, radius: 8, y: 3)
+        content.background(reduceTransparency ? KachaPalette.elevated : KachaPalette.glassRow, in: shape)
     }
 }
 
@@ -195,76 +178,64 @@ struct KachaPressStyle: ButtonStyle {
 
 struct KachaSectionTitle: View {
     let title: String
-    var font: Font? = nil
     var body: some View {
         Text(title)
-            .font(font ?? .caption.weight(.semibold))
-            .foregroundStyle(KachaPalette.secondary)
-            .tracking(0.3)
+            .font(.headline)
+            .foregroundStyle(KachaPalette.ink)
             .textCase(nil)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct KachaRowIcon: View {
+    let symbol: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if !typeSize.isAccessibilitySize {
+            Image(systemName: symbol)
+                .font(.body)
+                .foregroundStyle(KachaPalette.secondary)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+        }
     }
 }
 
 struct KachaPropertyRow: View {
     let symbol: String
     let title: String
-    let value: String
-    var subtitle: String? = nil
+    var value: String? = nil
     var showsChevron = true
-    var badgeTone: KachaIconBadge.Tone = .neutral
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            if !typeSize.isAccessibilitySize || subtitle?.isEmpty == false {
-                KachaIconBadge(symbol: symbol, tone: badgeTone, size: 32)
-            }
-            if let subtitle, !subtitle.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(KachaPalette.ink)
+        HStack(spacing: 12) {
+            KachaRowIcon(symbol: symbol)
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                Text(title).font(.body).foregroundStyle(KachaPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                if let value, !value.isEmpty {
+                    Text(value).font(.subheadline).foregroundStyle(KachaPalette.secondary)
+                        .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(KachaPalette.secondary)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if !value.isEmpty {
-                    Text(value)
-                        .font(.subheadline).monospacedDigit()
-                        .foregroundStyle(KachaPalette.secondary)
-                }
-            } else {
-                (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                 : AnyLayout(HStackLayout(spacing: 10))) {
-                    Text(title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(KachaPalette.ink)
-                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
-                        .layoutPriority(1)
-                    if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
-                    if !value.isEmpty {
-                        Text(value)
-                            .font(.subheadline)
-                            .foregroundStyle(KachaPalette.secondary)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                            .minimumScaleFactor(0.88)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if showsChevron {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(KachaPalette.tertiary)
                     .accessibilityHidden(true)
             }
         }
-        .frame(minHeight: 46)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
 }
@@ -289,12 +260,8 @@ extension View {
 
     func kachaDock() -> some View {
         // The backing keeps scrolling text from showing through the space between controls.
-        self.background(.regularMaterial, in: .rect(cornerRadius: 28))
-            .overlay {
-                RoundedRectangle(cornerRadius: 28).strokeBorder(KachaPalette.rim, lineWidth: 0.75)
-                    .allowsHitTesting(false)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 4)
+        frame(maxWidth: .infinity)
+            .background(.regularMaterial, ignoresSafeAreaEdges: .bottom)
     }
 
     func kachaList() -> some View { modifier(KachaListStyle()) }

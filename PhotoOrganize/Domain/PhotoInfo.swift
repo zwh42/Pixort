@@ -151,11 +151,11 @@ extension PhotoScope {
         place != nil || cameraKeys?.isEmpty == false || infoKeys?.isEmpty == false
     }
 
-    func photoInfoSummary(example: PhotoItem? = nil) -> String {
+    func photoInfoSummary(example: PhotoItem? = nil, includingPlace: Bool = true) -> String {
         PhotoInfoField.allCases.compactMap { field -> String? in
             let keys = selections(for: field)
             guard let first = keys.first else { return nil }
-            if field == .place { return place?.title }
+            if field == .place { return includingPlace ? place?.title : nil }
             if field == .camera {
                 if keys.count == 1, let camera = example?.camera, camera.status == .identified { return camera.title }
                 if keys.count == 1, first.hasPrefix("status:") { return field.label(first) }
@@ -163,8 +163,8 @@ extension PhotoScope {
             }
             if keys.count > 1 { return "\(field.title) × \(keys.count)" }
             let value = field.label(first, example: example)
-            return first.hasPrefix("status:") ? "\(field.title) · \(value)" : value
-        }.joined(separator: " · ")
+            return first.hasPrefix("status:") ? "\(field.title) \(value)" : value
+        }.formatted(.list(type: .and).locale(AppLanguage.shared.locale))
     }
 }
 

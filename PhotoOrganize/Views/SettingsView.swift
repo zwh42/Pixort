@@ -102,7 +102,6 @@ private struct SettingsBackdropSection: View {
                 }
             }
         } header: { Text(L("背景外观")) }
-          footer: { Text(L("用收藏照片的颜色做背景，也可以自己选一张。")) }
     }
 }
 
@@ -131,8 +130,6 @@ private struct SettingsAboutSection: View {
 
     var body: some View {
         Section(L("关于 Pixort")) {
-            Text(L("图甄，留下喜欢的。"))
-                .font(.headline)
             Text(L("照片留在本机，删除前由你确认。")).font(.subheadline).foregroundStyle(KachaPalette.secondary)
             Text(L("版本 %@", ReleaseConfiguration.version)).font(.footnote).foregroundStyle(KachaPalette.secondary)
             NavigationLink { PrivacyPolicyView() } label: { Text(L("隐私政策")) }

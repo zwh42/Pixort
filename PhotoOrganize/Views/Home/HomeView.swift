@@ -189,16 +189,11 @@ struct HomeView: View {
 
 func advancedButton(_ action: @escaping () -> Void) -> some View {
     Button(action: action) {
-        HStack(spacing: 5) {
-            Image(systemName: "slider.horizontal.3").accessibilityHidden(true)
-            Text(L("高级功能"))
-        }
-        .font(.subheadline.weight(.semibold))
-        .lineLimit(1)
-        .fixedSize()
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .contentShape(Capsule())
+        Label(L("高级功能"), systemImage: "slider.horizontal.3")
+            .labelStyle(.iconOnly)
+            .font(.system(size: 18, weight: .medium))
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
     }
     .accessibilityIdentifier("home.tools")
 }

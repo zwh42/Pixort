@@ -8,7 +8,7 @@ struct SwipeActionBar: View {
     var canDelete = true
 
     var body: some View {
-        let side: CGFloat = isHome ? 68 : 58
+        let side: CGFloat = isHome ? 64 : 58
         GlassEffectContainer(spacing: 4) {
             HStack(spacing: 18) {
                 Button { choose(.delete) } label: {
@@ -29,8 +29,8 @@ struct SwipeActionBar: View {
                     Image(systemName: isHome ? "checkmark.circle" : "xmark")
                         .font(.system(size: 25, weight: .medium))
                         .foregroundStyle(KachaPalette.warm)
-                        .frame(width: 56, height: 56)
-                        .kachaControl(in: Circle(), tint: KachaPalette.warmSoft)
+                        .frame(width: side, height: side)
+                        .kachaControl(in: Circle(), tint: isHome ? KachaPalette.warmSoft : nil)
                         .contentShape(Circle())
                 }
                 .accessibilityLabel(isHome ? L("完成本次整理") : L("取消"))
@@ -109,12 +109,14 @@ struct SwipePhotoCard<PhotoContent: View>: View {
                         .background(KachaPalette.elevated)
                         .clipShape(cardShape)
                         .overlay {
-                            cardShape.strokeBorder(
-                                isCurrent && abs(drag) > 12
-                                    ? (drag >= 0 ? KachaPalette.accent : KachaPalette.danger).opacity(min(0.85, Double(abs(drag) / 96)))
-                                    : (isCurrent && verticalDrag < -14 ? KachaPalette.warm.opacity(Double(laterProgress) * 0.85) : KachaPalette.rim),
-                                lineWidth: isCurrent && (abs(drag) > 12 || verticalDrag < -14) ? 2.0 : 0.75
-                            )
+                            if isCurrent && abs(drag) > 12 {
+                                cardShape.strokeBorder(
+                                    (drag >= 0 ? KachaPalette.accent : KachaPalette.danger)
+                                        .opacity(min(0.85, Double(abs(drag) / 96))), lineWidth: 2
+                                )
+                            } else if isCurrent && verticalDrag < -14 {
+                                cardShape.strokeBorder(KachaPalette.warm.opacity(Double(laterProgress) * 0.85), lineWidth: 2)
+                            }
                         }
                         .overlay(alignment: drag >= 0 ? .topLeading : .topTrailing) {
                             HStack(spacing: 5) {

@@ -42,7 +42,7 @@ struct PhotoDetailView: View {
                         HStack(spacing: 8) {
                             Text(photo.subtitle)
                             if photo.pixelWidth > 0 && photo.pixelHeight > 0 {
-                                Text("· \(photo.pixelWidth)×\(photo.pixelHeight)").monospacedDigit()
+                                Text(verbatim: "\(photo.pixelWidth) × \(photo.pixelHeight)").monospacedDigit()
                             }
                             if photo.isFavorite { Label(L("已收藏"), systemImage: "heart.fill").foregroundStyle(KachaPalette.danger) }
                             if photo.latitude == nil { Text(L("无位置信息")) }

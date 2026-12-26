@@ -144,8 +144,8 @@ private struct GroupPhotoPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 metadata
                 if let signal {
-                    Label(signal == .face ? L("建议对比这张 · 人脸拍摄质量较高") : L("建议对比这张 · 细节较清晰"),
-                          systemImage: "sparkles").font(.subheadline).foregroundStyle(KachaPalette.accent)
+                    Label(signal == .face ? L("人脸拍摄质量较高") : L("细节较清晰"),
+                          systemImage: signal == .face ? "face.dashed" : "magnifyingglass").font(.subheadline).foregroundStyle(KachaPalette.accent)
                 }
                 if previewUnavailable { previewStatus }
                 if photo.isLive {
@@ -264,14 +264,20 @@ struct MediaFacts: View {
     var body: some View {
         let kind = formats ?? photo.camera?.details?.format ?? L("格式待确认")
         let dimensions = photo.pixelWidth > 0 ? "\(photo.pixelWidth) × \(photo.pixelHeight)" : nil
-        Text(verbatim: [photo.subtitle, kind, dimensions].compactMap { $0 }.joined(separator: " · "))
-            .font(.caption.monospacedDigit()).fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("media.facts.\(photo.id)")
-            .task(id: photo.id) {
-                formats = nil
-                guard store.source == .system else { return }
-                let value = await store.media.resourceFormats(photo.id)
-                if !Task.isCancelled { formats = value }
-            }
+        HStack(spacing: 8) {
+            Text(photo.isLive ? L("实况照片") : photo.subtitle)
+            Text(kind)
+            if let dimensions { Text(verbatim: dimensions).monospacedDigit() }
+        }
+        .font(.caption).fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityIdentifier("media.facts.\(photo.id)")
+        .task(id: photo.id) {
+            formats = nil
+            guard store.source == .system else { return }
+            let value = await store.media.resourceFormats(photo.id)
+            if !Task.isCancelled { formats = value }
+        }
     }
 }

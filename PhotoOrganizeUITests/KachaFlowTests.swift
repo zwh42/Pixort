@@ -208,6 +208,25 @@ final class KachaFlowTests: XCTestCase {
         press(app.buttons["home.tools"], app: app)
     }
 
+    func testScopedQuickMenuKeepsProgressWhenPracticing() {
+        let app = validationApplication()
+        app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"
+        app.launchArguments = ["--reset-demo", "-kacha.language", "zh-Hans"]
+        app.launch()
+        openSortingTools(app)
+        press(app.buttons["scope.start"], app: app)
+        let progress = app.staticTexts["workspace.progress"]
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        let original = progress.label
+        press(app.buttons["home.pool"], app: app)
+        press(app.buttons["home.practice"], app: app)
+        for _ in 0..<3 { press(app.buttons["practice.next"], app: app) }
+        press(app.buttons["practice.done"], app: app)
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        XCTAssertEqual(progress.label, original)
+        XCTAssertFalse(app.buttons["home.undoLast"].isEnabled)
+    }
+
     func testPracticeAndRoundHighlights() {
         let app = validationApplication()
         app.launchEnvironment["PIXORT_DEMO_FIXTURES"] = "1"

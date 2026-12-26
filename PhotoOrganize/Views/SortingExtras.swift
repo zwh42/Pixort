@@ -49,7 +49,7 @@ struct HighlightsView: View {
                                     .accessibilityIdentifier("highlights.select.\(id)")
                                     Button { detail = photo } label: {
                                         Label(photo.isFavorite ? L("已收藏") : suggestions.contains(id) ? L("画面美感推荐") : L("查看详情"),
-                                              systemImage: photo.isFavorite ? "heart.fill" : suggestions.contains(id) ? "sparkles" : "magnifyingglass")
+                                              systemImage: photo.isFavorite ? "heart.fill" : suggestions.contains(id) ? "star" : "magnifyingglass")
                                             .font(.caption).frame(minHeight: 36)
                                     }
                                 }
@@ -61,7 +61,7 @@ struct HighlightsView: View {
             .navigationTitle(L("本轮精选")).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(L("完成")) { dismiss() } }
             .safeAreaInset(edge: .bottom) {
-                Button(L("加入相册 · %@ 张", String(chosen.count))) { showAlbum = true }
+                Button(L("将 %@ 张照片加入相册", String(chosen.count))) { showAlbum = true }
                     .buttonStyle(KachaButtonStyle(emphasis: .primary)).disabled(chosen.isEmpty)
                     .padding().accessibilityIdentifier("highlights.file")
             }

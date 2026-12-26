@@ -200,14 +200,14 @@ struct PhotoOriginIndex: Codable, Sendable {
 }
 
 extension PhotoScope {
-    var filterSummary: String {
+    /// Camera selections are already shown in the photo information row.
+    var sourceSummary: String? {
         var parts: [String] = []
-        if let cameraKeys, !cameraKeys.isEmpty { parts.append(L("设备 %@", String(cameraKeys.count))) }
         if unfiledOnly == true { parts.append(L("未归入相册")) }
         else if let albumIDs, !albumIDs.isEmpty { parts.append(L("相册 %@", String(albumIDs.count))) }
         if let favoriteFilter, favoriteFilter != .any { parts.append(favoriteFilter.title) }
-        if let sourceTags, !sourceTags.isEmpty { parts.append(sourceTags.map(\.title).sorted().joined(separator: "/")) }
-        return parts.isEmpty ? L("不限") : parts.joined(separator: " · ")
+        if let sourceTags, !sourceTags.isEmpty { parts.append(sourceTags.map(\.title).sorted().formatted(.list(type: .or).locale(AppLanguage.shared.locale))) }
+        return parts.isEmpty ? nil : parts.formatted(.list(type: .and).locale(AppLanguage.shared.locale))
     }
 }
 

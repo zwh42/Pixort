@@ -31,7 +31,6 @@ struct DeferredSwipeView: View {
                         ) { item in
                             PhotoImage(photo: item, fit: true, tracksViewing: detail == nil)
                         }
-                        .padding(6).kachaCard(cornerRadius: 30)
                         Text(canDelete ? L("左滑待删，右滑保留，轻点查看详情") : L("系统暂不允许删除"))
                             .font(.footnote).foregroundStyle(KachaPalette.secondary)
                             .multilineTextAlignment(.center)

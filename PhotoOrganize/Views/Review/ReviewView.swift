@@ -62,9 +62,9 @@ struct ReviewView: View {
                             .id("review.latestResult")
                     }
                 }
-                if !showsDeletionSummary && !marked.isEmpty {
+                if global && !showsDeletionSummary && !marked.isEmpty {
                     Section {
-                        Text(global ? L("请重新勾选本次要删除的照片。") : L("还没有删除。选好后，再一起确认。"))
+                        Text(L("请重新勾选本次要删除的照片。"))
                             .font(.subheadline).foregroundStyle(KachaPalette.secondary)
                             .listRowInsets(EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4))
                             .listRowBackground(Color.clear)
@@ -75,8 +75,10 @@ struct ReviewView: View {
                         ForEach(marked) { record in markedRow(record) }
                     } header: {
                         HStack(spacing: 12) {
-                            Text(typeSize.isAccessibilitySize ? L("%@ 项", String(marked.count)) : L("待复核 %@ 项", String(marked.count)))
-                                .font(.footnote.weight(.semibold)).foregroundStyle(KachaPalette.secondary)
+                            if !typeSize.isAccessibilitySize {
+                                Text(L("待复核 %@ 项", String(marked.count)))
+                                    .font(.footnote.weight(.semibold)).foregroundStyle(KachaPalette.secondary)
+                            }
                             Spacer(minLength: 8)
                             Button(allSelected ? L("取消全选") : (typeSize.isAccessibilitySize ? L("全选") : L("全选待删"))) {
                                 KachaHaptics.selection()
@@ -88,6 +90,7 @@ struct ReviewView: View {
                             }.font(.subheadline.weight(.semibold))
                                 .foregroundStyle(KachaPalette.accent)
                                 .frame(minHeight: 44)
+                                .accessibilityValue(typeSize.isAccessibilitySize ? L("待复核 %@ 项", String(marked.count)) : "")
                                 .accessibilityIdentifier("review.selectAll")
                                 .disabled(eligibleIDs.isEmpty || store.deleting)
                         }.textCase(nil)
@@ -100,8 +103,6 @@ struct ReviewView: View {
                         }
                     } header: {
                         Text(L("稍后再看")).textCase(nil)
-                    } footer: {
-                        Text(L("点「重新查看」，再左右滑动决定去留。"))
                     }
                 }
                 if records.isEmpty && !showsDeletionSummary {
@@ -132,7 +133,7 @@ struct ReviewView: View {
         .navigationBarBackButtonHidden(!reviewing)
         .toolbar(reviewing ? .automatic : .hidden, for: .navigationBar)
         .navigationTitle(finishedReview ? L("整理结果") : (global ? L("待复核清单") : L("待删清单")))
-        .navigationBarTitleDisplayMode(finishedReview ? .inline : .large)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { sheet = .information } label: { Image(systemName: "info.circle") }
@@ -240,7 +241,8 @@ struct ReviewView: View {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(typeSize.isAccessibilitySize ? L("已选 %@", String(submittable.count)) : L("已选 %@ 项", String(submittable.count)))
-                                .font(.subheadline.weight(.medium)).monospacedDigit()
+                                .font(.subheadline.weight(.semibold)).monospacedDigit()
+                                .foregroundStyle(KachaPalette.ink)
                                 .accessibilityIdentifier("review.selectionCount")
                             if !typeSize.isAccessibilitySize, !submittable.isEmpty {
                                 let bytes = store.estimatedBytes(for: submittable)
@@ -284,7 +286,7 @@ struct ReviewView: View {
                         .accessibilityLabel(store.source == .demo ? L("处理 %@ 项演示样例", String(submittable.count)) : L("删除已选 %@ 项", String(submittable.count)))
                         .padding(.horizontal, 20)
                     if !typeSize.isAccessibilitySize {
-                        Text(store.source == .demo ? L("仅处理演示样例，不会改变系统相册。") : L("删除会同步到 iCloud，系统将再次确认。"))
+                        Text(store.source == .demo ? L("仅处理演示样例，不会改变系统相册。") : L("系统会再次确认。开启 iCloud 照片后，删除会同步到其他设备。"))
                             .font(.caption).foregroundStyle(KachaPalette.secondary)
                             .multilineTextAlignment(.center).padding(.horizontal, 20)
                     }
@@ -313,34 +315,42 @@ struct ReviewView: View {
     @ViewBuilder private func preview(_ record: PendingReview) -> some View {
         if let photo = store.photo(record.photo.id) {
             Button { sheet = .detail(photo) } label: {
-                HStack(spacing: 12) {
-                    PhotoImage(photo: photo, thumbnailSize: 160)
-                        .frame(width: 66, height: 72)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(KachaPalette.hairline, lineWidth: 0.5)
-                        }
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    PhotoImage(photo: photo, thumbnailSize: 264)
+                        .frame(width: 84, height: 84)
+                        .clipShape(.rect(cornerRadius: 12))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(photo.createdAt.map { LDate($0) } ?? photo.subtitle).font(.subheadline.weight(.semibold))
-                            .foregroundStyle(KachaPalette.ink)
-                        if let place = photo.place?.names.last?.title {
-                            Text(place).font(.caption).foregroundStyle(KachaPalette.secondary)
+                        if let date = photo.createdAt {
+                            let style = Date.FormatStyle(date: typeSize.isAccessibilitySize ? .numeric : .abbreviated,
+                                                         time: .omitted).locale(AppLanguage.shared.locale)
+                            Text(date.formatted(style))
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(KachaPalette.ink)
+                                .lineLimit(1).minimumScaleFactor(0.75)
+                            Text(date.formatted(.dateTime.hour().minute().second().locale(AppLanguage.shared.locale)))
+                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                        } else {
+                            Text(photo.subtitle).font(.subheadline.weight(.semibold)).foregroundStyle(KachaPalette.ink)
                         }
-                        Text(record.reason.title)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(record.intent == .later ? KachaPalette.secondary : KachaPalette.danger)
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(record.intent == .later ? KachaPalette.surface : KachaPalette.dangerSoft,
-                                        in: Capsule(style: .continuous))
-                    }.frame(maxWidth: .infinity, alignment: .leading)
+                        if let place = photo.place?.names.last?.title { Text(place) }
+                        if record.reason != .marked {
+                            Text(record.reason.title)
+                                .foregroundStyle(record.intent == .later ? KachaPalette.secondary : KachaPalette.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .font(.footnote).foregroundStyle(KachaPalette.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("review.preview.\(record.photo.id)")
                 .accessibilityHint(L("查看详情"))
         } else {
             Image(systemName: "photo.badge.exclamationmark")
-                .frame(width: 66, height: 72).foregroundStyle(KachaPalette.secondary)
+                .frame(width: 84, height: 84).foregroundStyle(KachaPalette.secondary)
                 .background(KachaPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             Text(L("当前无法访问，未认定已删除")).font(.footnote)
                 .foregroundStyle(KachaPalette.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -379,7 +389,7 @@ struct ReviewView: View {
     private func markedRow(_ record: PendingReview) -> some View {
         let isSelected = selected.contains(record.photo.id)
         return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
                 preview(record)
                 if !accessible(record) && record.reason != .submitting {
                     Button(L("移出清单")) {
@@ -394,25 +404,33 @@ struct ReviewView: View {
             if let group = related[record.photo.id], accessible(record) {
                 let kept = group.memberIDs.filter { store.history.record($0, source: store.source)?.status == .keep }.count
                 let all = group.memberIDs.allSatisfy(selected.contains)
+                let title = all ? L("整组已选待删，查看同组") : kept > 0 ? L("查看同组保留的 %@ 张", String(kept)) : L("查看同组照片")
                 Button { sheet = .related(group, record.photo.id) } label: {
-                    Label(all ? L("整组已选待删，查看同组") : kept > 0 ? L("查看同组保留的 %@ 张", String(kept)) : L("查看同组照片"),
-                          systemImage: all ? "exclamationmark.triangle" : "square.on.square")
-                        .font(.footnote.weight(.medium)).frame(minHeight: 36)
-                        .foregroundStyle(all ? KachaPalette.danger : KachaPalette.accent)
+                    HStack(spacing: 8) {
+                        if !typeSize.isAccessibilitySize {
+                            Image(systemName: all ? "exclamationmark.triangle" : "square.on.square")
+                                .accessibilityHidden(true)
+                        }
+                        Text(title).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.footnote.weight(.medium))
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .foregroundStyle(all ? KachaPalette.danger : KachaPalette.accent)
                 }.buttonStyle(.borderless).accessibilityIdentifier("review.related.\(record.photo.id)")
             }
-        }.padding(.vertical, 4)
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button(L("移出清单")) { KachaHaptics.selection(); store.resolveReview(record.photo.id, decision: .keep) }
-                    .tint(KachaPalette.actionFill).accessibilityIdentifier("review.keep.\(record.photo.id)")
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(L("移出清单")) { KachaHaptics.selection(); store.resolveReview(record.photo.id, decision: .keep) }
+                .tint(KachaPalette.actionFill).accessibilityIdentifier("review.keep.\(record.photo.id)")
+        }
+        .contextMenu {
+            Button(L("移出清单"), systemImage: "arrow.uturn.backward") {
+                KachaHaptics.selection()
+                store.resolveReview(record.photo.id, decision: .keep)
             }
-            .contextMenu {
-                Button(L("移出清单"), systemImage: "arrow.uturn.backward") {
-                    KachaHaptics.selection()
-                    store.resolveReview(record.photo.id, decision: .keep)
-                }
-            }
-            .accessibilityAction(named: L("移出清单")) { store.resolveReview(record.photo.id, decision: .keep) }
+        }
+        .accessibilityAction(named: L("移出清单")) { store.resolveReview(record.photo.id, decision: .keep) }
     }
 
     private func selectionButton(_ record: PendingReview, isSelected: Bool) -> some View {
@@ -426,7 +444,8 @@ struct ReviewView: View {
         } label: {
             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                 .font(.title2.weight(.regular))
-                .foregroundStyle(isSelected ? KachaPalette.dangerFill : KachaPalette.secondary.opacity(0.65))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(isSelected ? Color.white : KachaPalette.secondary, KachaPalette.dangerFill)
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.borderless)
             .accessibilityLabel(isSelected ? L("已选删除") : L("选中删除"))

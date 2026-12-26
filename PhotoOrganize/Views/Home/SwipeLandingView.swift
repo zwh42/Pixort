@@ -45,10 +45,13 @@ struct SwipeLandingView: View {
         let current = ids.first.flatMap(store.photo)
         let count = store.swipeReviewIDs.count
         let pool = store.session.flatMap { $0.startedFromSwipeHome == true ? nil : $0 }
-        VStack(spacing: 12) {
+        VStack(spacing: 8) {
             header(photo: current)
-            if let pool, !finished { poolProgress(pool, photo: current) }
-            if (!trayOpen || finished || current == nil) && !store.photos.isEmpty { quickTasks }
+            if let pool, !finished {
+                poolProgress(pool, photo: current)
+            } else if (!trayOpen || finished || current == nil) && !store.photos.isEmpty {
+                quickTasks
+            }
             if finished {
                 ContentUnavailableView {
                     Label(L("本次整理完成"), systemImage: "checkmark.circle")
@@ -78,8 +81,6 @@ struct SwipeLandingView: View {
                     .frame(maxHeight: .infinity)
                     cardFooter(photo)
                 }
-                .padding(6)
-                .kachaCard(cornerRadius: 30)
 
                 if trayOpen, sheet == nil {
                     FilingTray(photo: photo, more: { sheet = .albums(photo) }, close: { trayOpen = false })
@@ -102,9 +103,6 @@ struct SwipeLandingView: View {
                         Button(L("查看待删清单"), action: finish)
                             .buttonStyle(KachaButtonStyle(emphasis: .primary))
                             .accessibilityIdentifier("home.done")
-                    } else {
-                        Button(L("高级功能"), action: openTools)
-                            .buttonStyle(KachaButtonStyle())
                     }
                 }
             }
@@ -161,42 +159,84 @@ struct SwipeLandingView: View {
         else { launch(task) }
     }
 
-    private var quickTasks: some View {
+    @ViewBuilder private var quickTasks: some View {
+        if typeSize.isAccessibilitySize {
+            taskMenu(L("整理方式"))
+                .font(.footnote.weight(.medium))
+                .accessibilityIdentifier("home.taskMenu")
+        } else {
+            quickTaskStrip
+        }
+    }
+
+    private func taskMenu(_ title: String) -> some View {
+        Menu {
+            taskButtons
+        } label: {
+            HStack(spacing: 6) {
+                Text(title).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+            }.frame(minHeight: 44)
+        }
+        .disabled(pending != nil)
+    }
+
+    private var quickTaskStrip: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 16) {
-                ForEach(store.savedRounds.filter { $0.source == store.source }) { task in
-                    Button { request(task) } label: { Label(task.title, systemImage: "pin.fill") }
-                        .contextMenu { Button(L("取消固定")) { store.toggleSavedRound(task) } }
-                        .accessibilityIdentifier("home.pinned.\(task.id)")
-                }
-                Button {
-                    request(SavedRound(source: store.source, title: L("历年今天"), scope: PhotoScope(), preset: .custom, anniversary: true))
-                } label: { Label(L("历年今天"), systemImage: "clock.arrow.circlepath") }
-                    .accessibilityIdentifier("home.anniversary")
-                Menu {
-                    ForEach(RoundPlanner.sizes, id: \.self) { size in
-                        Button(L("%@ 张", String(size))) {
-                            request(SavedRound(source: store.source, title: "", scope: PhotoScope(), preset: .randomTwenty, size: size))
-                        }.accessibilityIdentifier("quick.\(size)")
-                    }
-                } label: { Label(L("随机一组"), systemImage: "shuffle") }
-                    .accessibilityIdentifier("home.quick")
-                Button { practice = true } label: { Label(L("用样片练习"), systemImage: "hand.draw") }
-                    .accessibilityIdentifier("home.practice")
-            }.font(.footnote.weight(.medium)).foregroundStyle(KachaPalette.accent).frame(minHeight: 38)
-        }.scrollIndicators(.hidden).disabled(pending != nil)
+            HStack(spacing: 24) {
+                taskButtons
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(KachaPalette.accent)
+            .buttonStyle(QuickTaskStyle())
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .disabled(pending != nil)
+    }
+
+    @ViewBuilder private var taskButtons: some View {
+        ForEach(store.savedRounds.filter { $0.source == store.source }) { task in
+            Button { request(task) } label: { Label(task.title, systemImage: "pin.fill") }
+                .contextMenu { Button(L("取消固定")) { store.toggleSavedRound(task) } }
+                .accessibilityIdentifier("home.pinned.\(task.id)")
+        }
+        Button {
+            request(SavedRound(source: store.source, title: L("历年今天"), scope: PhotoScope(), preset: .custom, anniversary: true))
+        } label: { Label(L("历年今天"), systemImage: "clock.arrow.circlepath") }
+            .accessibilityIdentifier("home.anniversary")
+        Menu {
+            ForEach(RoundPlanner.sizes, id: \.self) { size in
+                Button(L("%@ 张", String(size))) {
+                    request(SavedRound(source: store.source, title: "", scope: PhotoScope(), preset: .randomTwenty, size: size))
+                }.accessibilityIdentifier("quick.\(size)")
+            }
+        } label: { Label(L("随机一组"), systemImage: "shuffle") }
+            .accessibilityIdentifier("home.quick")
+        Button { practice = true } label: { Label(L("用样片练习"), systemImage: "hand.draw") }
+            .accessibilityIdentifier("home.practice")
+    }
+
+    private struct QuickTaskStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.6 : 1)
+        }
     }
 
     private func highlightsButton(_ getIDs: @escaping () -> [String]) -> some View {
         Button {
             highlightSelection = HighlightSelection(ids: getIDs())
-        } label: { Label(L("本轮精选"), systemImage: "sparkles") }
+        } label: { Label(L("本轮精选"), systemImage: "photo.stack") }
             .buttonStyle(KachaButtonStyle()).accessibilityIdentifier("home.highlights")
     }
 
     private func header(photo: PhotoItem?) -> some View {
         let canUndo = !finished && store.session?.undoHistory.isEmpty == false
-        let dateBelowControls = typeSize >= .xxLarge
+        let dateBelowControls = typeSize.isAccessibilitySize
         return VStack(spacing: 6) {
             HStack(spacing: 4) {
                 Button {
@@ -217,8 +257,7 @@ struct SwipeLandingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let photo, !dateBelowControls { captureDate(photo) }
                 advancedButton(openTools)
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .kachaControl(in: Capsule())
+                    .kachaControl(in: Circle())
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .disabled(pending != nil)
             }
@@ -245,8 +284,7 @@ struct SwipeLandingView: View {
         let progress = session.swipeProgress
         return VStack(spacing: 6) {
             HStack(spacing: 8) {
-                Label(poolTitle(session, photo: photo), systemImage: "line.3.horizontal.decrease")
-                    .lineLimit(1).foregroundStyle(KachaPalette.secondary)
+                taskMenu(poolTitle(session, photo: photo))
                     .accessibilityIdentifier("home.pool")
                 Spacer(minLength: 0)
                 Text(L("已看 %@ / %@", String(progress.seen), String(progress.total)))
@@ -262,41 +300,32 @@ struct SwipeLandingView: View {
     }
 
     private func poolTitle(_ session: OrganizeSession, photo: PhotoItem?) -> String {
-        if session.anniversaryDate != nil {
-            guard let date = photo?.createdAt else { return L("历年今天") }
-            return L("历年今天") + " · " + String(Calendar.current.component(.year, from: date))
-        }
+        if session.anniversaryDate != nil { return L("历年今天") }
         if session.isFeatured == true { return L("相册精选") }
         let scope = session.scope
         var parts: [String] = []
         if scope.category != .all { parts.append(scope.category.title) }
         if let person = scope.personName { parts.append(person) }
         if scope.hasPhotoInfo { parts.append(scope.photoInfoSummary(example: photo)) }
-        var other = scope
-        other.cameraKeys = nil
-        if other.filterSummary != L("不限") { parts.append(other.filterSummary) }
+        if let source = scope.sourceSummary { parts.append(source) }
         if let preset = session.roundPreset, preset != .custom { parts.append(preset.title) }
         if session.roundPreset != .thisMonth, let start = scope.startDate, let end = scope.endDate {
             parts.append("\(LDate(start)) – \(LDate(end))")
         }
-        return parts.isEmpty ? scope.category.title : parts.joined(separator: " · ")
+        return parts.isEmpty ? scope.category.title : parts.formatted(.list(type: .and).locale(AppLanguage.shared.locale))
     }
 
     private func cardFooter(_ photo: PhotoItem) -> some View {
         let city = photo.place?.names.first { $0.level == .city }?.title
-        let symbol = photo.isScreenshot ? "viewfinder" : (photo.isLive ? "livephoto" : (photo.isVideo ? "film" : "photo"))
         let group = store.sessionGroup(containing: photo.id)
-        return HStack(spacing: 10) {
-            if !typeSize.isAccessibilitySize {
-                ViewThatFits(in: .horizontal) {
-                    if group == nil, let city {
-                        HStack { Label(photo.subtitle, systemImage: symbol); Label(city, systemImage: "mappin.and.ellipse") }
-                    }
-                    Label(photo.subtitle, systemImage: symbol)
-                    Image(systemName: symbol).accessibilityLabel(photo.subtitle)
+        return HStack(spacing: 12) {
+            if !typeSize.isAccessibilitySize && group == nil {
+                if photo.isScreenshot || photo.isLive || photo.isVideo {
+                    Text(photo.isLive ? L("实况照片") : photo.subtitle)
+                } else if let city {
+                    Label(city, systemImage: "mappin.and.ellipse")
                 }
             }
-            Spacer(minLength: 0)
             if let group {
                 Button {
                     KachaHaptics.selection()
@@ -310,27 +339,30 @@ struct SwipeLandingView: View {
                 }
                 .accessibilityLabel(L("查看同组 %@ 张", String(group.memberIDs.count)))
                 .layoutPriority(1).accessibilityIdentifier("workspace.compare")
-            } else if !typeSize.isAccessibilitySize && photo.pixelWidth > 0 && photo.pixelHeight > 0 {
-                Text(verbatim: "\(photo.pixelWidth) × \(photo.pixelHeight)").monospacedDigit()
             }
+            Spacer(minLength: 0)
             Button { trayOpen = true; sheet = .albums(photo) } label: {
                 ViewThatFits(in: .horizontal) {
                     Label(L("加入相册"), systemImage: "rectangle.stack.badge.plus")
                     Image(systemName: "rectangle.stack.badge.plus")
-                }.font(.caption.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
+                }.frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }.accessibilityLabel(L("加入相册")).layoutPriority(1).accessibilityIdentifier("workspace.albums")
             Button { _ = choose(.later, for: photo.id) } label: {
-                Label(L("稍后再看"), systemImage: "clock")
-                    .labelStyle(.iconOnly).font(.body).frame(width: 44, height: 44)
+                ViewThatFits(in: .horizontal) {
+                    Label(L("稍后再看"), systemImage: "clock")
+                    Image(systemName: "clock")
+                }.frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel(L("稍后再看"))
             .accessibilityIdentifier("swipe.later")
         }
         .buttonStyle(KachaPressStyle())
         .disabled(pending != nil)
-        .lineLimit(1).font(.caption.weight(.medium)).foregroundStyle(KachaPalette.secondary)
-        .padding(.leading, 12).padding(.top, 3)
+        .lineLimit(1).font(.subheadline.weight(.medium)).foregroundStyle(KachaPalette.secondary)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .padding(.horizontal, 6).padding(.top, 4)
     }
 
     private func completedPool(_ session: OrganizeSession, pendingCount: Int) -> some View {
