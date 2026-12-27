@@ -1,0 +1,16 @@
+图甄 Pixort   /   灯塔 Beacon
+iPhone 版 0.56（25）
+
+AppIcon.icon
+用 Icon Composer 打开整个文档。Assets/Beacon.png 是透明背景的相册前景。两种蓝色纯色底、位置、缩放和系统材质都记录在 icon.json 中。
+
+PNG
+六张 1024 × 1024 像素的 iOS 渲染样张。Default 和 Dark 分别对应浅色和深色。ClearLight 与 ClearDark 是透明外观。TintedLight 与 TintedDark 是蓝色着色示例。壁纸和系统着色会影响主屏效果。
+
+Home.jpg
+iPhone SE 模拟器的主屏截图。图甄位于底栏中间。
+
+Preview.jpg
+图甄内的图标选择器。点欢迎页左上角的图标即可打开，也可在「筛选与工具」中进入「设置」，再点「App 图标」。预览后点「使用」才会更换。
+
+在 Xcode 中使用时，请将完整的 AppIcon.icon 加入目标，主图标名称设为 AppIcon。

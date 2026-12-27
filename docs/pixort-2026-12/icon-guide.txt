@@ -1,0 +1,28 @@
+图甄 Pixort    /    四款 iOS 图标
+2026 年 12 月 27 日
+
+01  灯塔    Beacon       蓝布相册，封面是一座红白灯塔
+02  心迹    Keepsake    一卷底片，弯成一颗心
+03  银盐    Silver      银色相机，镜头里留着一束光
+04  眨眨    Wink        小猫眨眼，快门响起
+
+挑选图标
+
+01-Choices.jpg        四款图标的浅色大图
+02-Appearances.jpg    每列是一款图标，每行是一种系统外观
+03-Home-Screen.jpg    同一台模拟器主屏底栏的截图，右侧附两档小尺寸
+
+在图甄中点欢迎页左上角的图甄标志，或前往「筛选与工具 → 设置 → App 图标」。点缩略图或左右滑动可以预览，点「使用」才会更换。默认使用「灯塔」，上一版「月岸」仍可在应用内选择。
+
+编辑与导出
+
+每款包含一份可在 Icon Composer 中打开的 .icon 分层源文件和六张 1024 × 1024 PNG 样张。请保留 .icon 内的 icon.json 和 Assets 文件夹。
+灯塔相册使用独立的透明 PNG 前景和浅深两种纯色背景。其他图标的前景来自 SVG 图层。
+AppIcon.icon 是「灯塔」在项目中的名字，预览文件名以 PixortBeacon 开头。PNG 带系统圆角，用于查看 iOS 27 的渲染效果。构建 App 时使用原生 .icon 文件。
+
+Default、Dark、ClearLight、ClearDark、TintedLight、TintedDark 依次表示原色浅深、透明浅深、着色浅深。着色样张以蓝色和青色为例，实际效果还会受壁纸与主屏设置影响。
+
+在仓库根目录重新导出全部样张和图标包
+
+swift scripts/generate_app_icon.swift --choices --all
+python3 docs/pixort-2026-12/export_preview.py --icons
