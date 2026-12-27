@@ -1,0 +1,164 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.99216,0.9098,0.87843,1",
+          "srgb:0.95294,0.76078,0.70588,1"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.27451,0.17255,0.2,1",
+          "srgb:0.4,0.21961,0.24314,1"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "The keepsake",
+      "layers": [
+        {
+          "image-name": "Keepsake.svg",
+          "name": "Keepsake",
+          "glass": false
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.25
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.045
+      },
+      "lighting": "individual"
+    },
+    {
+      "name": "Crossing",
+      "layers": [
+        {
+          "image-name": "Turn.svg",
+          "name": "Turn",
+          "glass": true
+        },
+        {
+          "image-name": "Return.svg",
+          "name": "Return",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.61569,0.27451,0.2549,1",
+                  "srgb:0.91765,0.6549,0.5451,1"
+                ]
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.41569,0.41569,0.41569,1",
+                  "srgb:0.8902,0.8902,0.8902,1"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "specular": false,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.145
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.018
+      },
+      "lighting": "individual"
+    },
+    {
+      "name": "A single strip",
+      "layers": [
+        {
+          "image-name": "Bend.svg",
+          "name": "Bend",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.56471,0.27059,0.25098,1",
+                  "srgb:0.94902,0.68627,0.6,1"
+                ]
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.39608,0.39608,0.39608,1",
+                  "srgb:0.92941,0.92941,0.92941,1"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.235
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.055
+      },
+      "lighting": "individual"
+    },
+    {
+      "name": "Soft reflection",
+      "layers": [
+        {
+          "image-name": "Glow.svg",
+          "name": "Glow",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.4,0.23529,0.2549,1",
+                  "srgb:0.45882,0.2549,0.23922,1"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "specular": false,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "lighting": "individual"
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}

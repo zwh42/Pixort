@@ -1,11 +1,12 @@
 import Foundation
 
 enum RoundPreset: String, Codable, CaseIterable, Identifiable, Sendable {
-    case custom, thisMonth, randomTwenty
+    case custom, unreviewed, thisMonth, randomTwenty
     var id: String { rawValue }
     var title: String {
         switch self {
         case .custom: L("自定义范围")
+        case .unreviewed: L("只看未整理")
         case .thisMonth: L("本月未整理")
         case .randomTwenty: L("随机一组")
         }
@@ -135,12 +136,16 @@ struct OrganizeHistory: Codable, Equatable, Sendable {
             let isDecided = status?.isDecided == true
             let isLater = status == .later
             let isDeleted = status == .deleted
+            // Use an accessible, unmarked photo for the month preview. No
+            // second pass over the full library or scan for each visible row.
+            let cover = status == nil || status == .keep ? photo.id : nil
 
             if let createdAt = photo.createdAt {
                 let comps = calendar.dateComponents([.year, .month], from: createdAt)
                 if let year = comps.year, let month = comps.month {
                     let bucketID = year &* 16 &+ month
                     if var existing = buckets[bucketID] {
+                        if existing.coverID == nil { existing.coverID = cover }
                         existing.total += 1
                         if isDecided { existing.decided += 1 }
                         if isLater { existing.later += 1 }
@@ -164,13 +169,15 @@ struct OrganizeHistory: Codable, Equatable, Sendable {
                             total: 1,
                             decided: isDecided ? 1 : 0,
                             later: isLater ? 1 : 0,
-                            deleted: isDeleted ? 1 : 0
+                            deleted: isDeleted ? 1 : 0,
+                            coverID: cover
                         )
                     }
                     return
                 }
             }
             var progress = unknownBucket ?? MonthProgress(id: "unknown", start: nil)
+            if progress.coverID == nil { progress.coverID = cover }
             progress.total += 1
             if isDecided { progress.decided += 1 }
             if isLater { progress.later += 1 }
@@ -194,6 +201,7 @@ struct MonthProgress: Identifiable, Equatable, Sendable {
     var decided = 0
     var later = 0
     var deleted = 0
+    var coverID: String?
     var unreviewed: Int { max(0, total - decided - later) }
     var title: String {
         start.map { $0.formatted(.dateTime.year().month(.wide).locale(AppLanguage.shared.locale)) } ?? L("日期未知")
@@ -241,13 +249,22 @@ struct ScopePreviewInput: Sendable {
         let dateBounds = PhotoScope.DateBounds(startDate: boundary.startDate, endDate: boundary.endDate, calendar: calendar)
         let candidates = items.filter { boundary.contains($0, groups: [], dateBounds: dateBounds) }
         if scope.hasPhotoInfo { summary.photoInfo = scope.photoInfoSummary(example: candidates.first, includingPlace: false) }
+        // The covers share the same permission, protection and filter boundaries
+        // as the counts. Keep a few IDs, never photos or full group indices.
+        if !candidates.isEmpty {
+            let step = max(1, candidates.count / 3)
+            summary.covers[.all] = stride(from: 0, to: candidates.count, by: step).prefix(3).map { candidates[$0].id }
+        }
         // Count all 16 non-group categories in one linear pass instead of 16 sweeps.
         var allCount = 0, screenshots = 0, nonScreenshots = 0
         var people = 0, noPeople = 0, pets = 0, food = 0, nature = 0, textDocs = 0, unclassified = 0
         var portraits = 0, panoramas = 0, live = 0, videos = 0, recordings = 0, bursts = 0
         for item in candidates {
             allCount += 1
-            if item.isScreenshot { screenshots += 1 }
+            if item.isScreenshot {
+                if screenshots < 2 { summary.covers[.screenshots, default: []].append(item.id) }
+                screenshots += 1
+            }
             if item.isLive { live += 1 }
             if item.isVideo {
                 videos += 1
@@ -290,9 +307,14 @@ struct ScopePreviewInput: Sendable {
         let allowed = Set(candidates.map(\.id))
         for category in [PhotoCategory.duplicates, .similar] {
             let kind: PhotoGroupKind = category == .duplicates ? .duplicate : .similar
-            summary.categoryCounts[category] = groups.reduce(0) { count, group in
-                count + (group.kind == kind && group.memberIDs.lazy.filter(allowed.contains).prefix(2).count == 2 ? 1 : 0)
+            var count = 0
+            for group in groups where group.kind == kind {
+                let matching = group.memberIDs.lazy.filter(allowed.contains)
+                guard matching.prefix(2).count == 2 else { continue }
+                if count == 0 { summary.covers[category] = Array(matching.prefix(3)) }
+                count += 1
             }
+            summary.categoryCounts[category] = count
         }
         guard !Task.isCancelled else { return nil }
         if preset == .custom && !scope.category.isGroup && pendingReviews.isEmpty {
@@ -329,6 +351,7 @@ struct ScopePreviewInput: Sendable {
 struct ScopePreviewSummary: Equatable, Sendable {
     var photoInfo: String?
     var categoryCounts: [PhotoCategory: Int] = [:]
+    var covers: [PhotoCategory: [String]] = [:]
     var libraryCount = 0
     var photoCount = 0
     /// The number of cards the user can actually swipe, excluding earlier decisions.
@@ -379,11 +402,18 @@ enum RoundPlanner {
                      viewed: [String: Date] = [:], targetCount: Int = 20) -> RoundPlan {
         let targetCount = sizes.contains(targetCount) ? targetCount : 20
         let scope = preset == .thisMonth ? monthScope(scope, now: now, calendar: calendar) : scope
-        let candidates = scope.filtered(photos, groups: groups, calendar: calendar).enumerated().sorted {
-            let left = $0.element.isOriginalAvailableLocally == true ? 0 : 1
-            let right = $1.element.isOriginalAvailableLocally == true ? 0 : 1
-            return left == right ? $0.offset < $1.offset : left < right
-        }.map(\.element)
+        let order = preset == .randomTwenty ? nil : scope.dateOrder
+        // Swift's stable sort retains source order for ties. Undated photos are
+        // still reachable, after the dated ones, in either calendar direction.
+        var candidates = scope.filtered(photos, groups: groups, calendar: calendar)
+        candidates.sort { lhs, rhs in
+            if let order {
+                guard let a = lhs.createdAt else { return false }
+                guard let b = rhs.createdAt else { return true }
+                return order == .oldestFirst ? a < b : a > b
+            }
+            return lhs.isOriginalAvailableLocally == true && rhs.isOriginalAvailableLocally != true
+        }
         let ids = candidates.map(\.id)
         let allowed = Set(ids)
         let scopedGroups = groups.compactMap { $0.restricted(to: allowed) }

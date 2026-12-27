@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="metal" x1="29%" y1="2%" x2="73%" y2="97%">
+      <stop offset="0%" stop-color="#887B70"/>
+      <stop offset="100%" stop-color="#FFF9F3"/>
+    </linearGradient>
+    <radialGradient id="light" cx="40%" cy="41%" r="52%">
+      <stop offset="0%" stop-color="#FFFFF4"/>
+      <stop offset="33%" stop-color="#FFE8BC"/>
+      <stop offset="67%" stop-color="#EBCAAC"/>
+      <stop offset="100%" stop-color="#B49A85"/>
+    </radialGradient>
+  </defs>
+  <circle cx="205" cy="169" r="44" fill="url(#metal)"/>
+  <circle cx="205" cy="169" r="37" fill="url(#light)"/>
+</svg>

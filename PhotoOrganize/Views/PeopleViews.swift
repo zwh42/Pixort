@@ -47,10 +47,11 @@ struct PeopleFilterView: View {
                     Button(L("清除所有人物标记"), role: .destructive) { removal = nil; confirm = true }
                 }
             }
-            .confirmationDialog(L("移除人物标记？"), isPresented: $confirm, titleVisibility: .visible) {
+            .alert(L("移除人物标记？"), isPresented: $confirm) {
                 Button(removal.map { L("移除「%@」", $0) } ?? L("清除所有人物标记"), role: .destructive) {
                     if store.forgetPerson(removal), removal == nil || selection == removal { selection = nil }
                 }
+                Button(L("取消"), role: .cancel) {}
             } message: { Text(L("只清除本机图甄中的标记，不会删除照片。")) }
             .navigationTitle(L("已标记人物")).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(L("完成")) { dismiss() } }

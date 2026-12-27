@@ -31,14 +31,14 @@ enum DemoLibrary {
             PhotoItem(id: "demo-\(number)", createdAt: base.addingTimeInterval(Double(day * 86400 + number * 12)),
                       latitude: unknown ? nil : (shanghai ? 31.2304 : 30.2431),
                       longitude: unknown ? nil : (shanghai ? 121.4737 : 120.1500),
-                      pixelWidth: 2400, pixelHeight: 1600, isScreenshot: screenshot, isLive: live,
+                      pixelWidth: 1122, pixelHeight: 1402, isScreenshot: screenshot, isLive: live,
                       isFavorite: favorite, demoResource: resource, isCloudPlaceholder: cloud)
         }
         var items = [
             item(1, "artwork-sunrise", favorite: true), item(2, "artwork-sunrise"),
-            item(3, "artwork-city", day: -2, favorite: true), item(4, "artwork-city", day: -2),
-            item(5, "artwork-city", day: -2, live: true),
-            item(6, "artwork-mountain", day: -5), item(7, "artwork-mountain", day: -5, cloud: true),
+            item(3, "artwork-city", day: -2, favorite: true), item(4, "artwork-walk", day: -2),
+            item(5, "artwork-door", day: -2, live: true),
+            item(6, "artwork-mountain", day: -5), item(7, "artwork-hiker", day: -5, cloud: true),
             item(8, "artwork-coffee", day: -8, shanghai: true),
             item(9, "artwork-coffee", day: -8, unknown: true),
             item(10, "demo-receipt", day: -10, screenshot: true, unknown: true),
@@ -56,7 +56,8 @@ enum DemoLibrary {
             items[i].isPortrait = id == "demo-3"
             items[i].isPanorama = id == "demo-6"
         }
-        // Explicit synthetic metadata for demonstrating filters, not photo EXIF.
+        // Match the bundled images' dimensions, including the upright JPEGs.
+        // Camera, location and content tags exercise filters and are marked as examples.
         for i in items.indices {
             if items[i].latitude != nil {
                 let shanghai = items[i].longitude == 121.4737
@@ -68,20 +69,18 @@ enum DemoLibrary {
             }
             switch i {
             case 0...4:
-                items[i].pixelWidth = 5712
-                items[i].pixelHeight = 4284
+                if i >= 2 {
+                    items[i].pixelWidth = 1448
+                    items[i].pixelHeight = 1086
+                }
                 items[i].camera = CameraMetadata(status: .identified, make: "Apple", model: "iPhone 17 Pro",
                     details: CameraDetails(format: "HEIC", lens: "iPhone 17 Pro 6.765mm f/1.78",
                                            focalLength35mm: i < 2 ? 24 : 48, iso: i < 2 ? 80 : 250))
             case 5...7:
-                items[i].pixelWidth = 7008
-                items[i].pixelHeight = 4672
                 items[i].camera = CameraMetadata(status: .identified, make: "Sony", model: "ILCE-7M4",
                     details: CameraDetails(format: "JPEG", lens: "FE 24-70mm F2.8 GM",
                                            focalLength35mm: i < 7 ? 35 : 70, iso: i < 7 ? 100 : 1600))
             case 8:
-                items[i].pixelWidth = 3024
-                items[i].pixelHeight = 4032
                 items[i].camera = CameraMetadata(status: .identified, make: "Apple", model: "iPhone 13",
                     details: CameraDetails(format: "HEIC", lens: "iPhone 13 5.1mm f/1.6", focalLength35mm: 26, iso: 400))
             case 9...10:

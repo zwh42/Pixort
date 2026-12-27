@@ -12,37 +12,13 @@ struct OrganizeProgressView: View {
             Group {
                 if overview.totalPhotos > 0 {
                     Section {
-                        HStack(spacing: 16) {
-                            ZStack {
-                                KachaProgressRing(fraction: overview.fraction, tint: KachaPalette.accent,
-                                                  track: KachaPalette.surface, lineWidth: 4.5)
-                                    .frame(width: 56, height: 56)
-                                Text(overview.fraction.formatted(.percent.precision(.fractionLength(0)).locale(AppLanguage.shared.locale)))
-                                    .font(.caption.weight(.bold)).monospacedDigit()
-                                    .foregroundStyle(KachaPalette.ink)
-                            }
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(L("总整理进度"))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(KachaPalette.secondary)
-                                Text(L("已完成 %@ / %@ 个月", String(overview.completedMonths), String(overview.totalMonths)))
-                                    .font(.headline.weight(.semibold)).monospacedDigit()
-                                HStack(spacing: 8) {
-                                    Text(L("已整理 %@ 张", String(overview.decidedCount)))
-                                        .font(.caption.weight(.medium)).monospacedDigit()
-                                        .foregroundStyle(KachaPalette.accent)
-                                    if overview.estimatedFreedBytes > 0 {
-                                        Text("· " + L("累计约释放 %@", PhotoStorageEstimator.formatted(overview.estimatedFreedBytes)))
-                                            .font(.caption.weight(.medium)).monospacedDigit()
-                                            .foregroundStyle(KachaPalette.warm)
-                                    }
-                                }
-                            }
-                            Spacer(minLength: 0)
+                        ProgressOverview(overview: overview)
+                        DisclosureGroup(L("进度如何计算")) {
+                            Text(L("保留、待删和已确认删除计入进度；稍后单独保存。这里只统计当前可访问、未保护的照片及本 App 已确认删除的记录。"))
+                                .font(.footnote).foregroundStyle(KachaPalette.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(.vertical, 6)
-                        Text(L("保留、待删和已确认删除计入进度；稍后单独保存。这里只统计当前可访问、未保护的照片及本 App 已确认删除的记录。"))
-                            .font(.footnote).foregroundStyle(KachaPalette.secondary)
+                        .font(.subheadline)
                     }
                 } else {
                     Section {
@@ -58,7 +34,7 @@ struct OrganizeProgressView: View {
                         }.accessibilityIdentifier("history.pending")
                     }
                 }
-                Section(L("月份进度")) {
+                Section {
                     ForEach(months) { month in
                         NavigationLink {
                             MonthHistoryView(month: month, onStart: onStart)
@@ -68,51 +44,99 @@ struct OrganizeProgressView: View {
                     if months.isEmpty {
                         Text(L("还没有可统计的照片")).foregroundStyle(KachaPalette.secondary)
                     }
-                }
+                } header: { KachaSectionTitle(title: L("月份进度")) }
             }.listRowBackground(KachaPalette.glassRow)
         }.kachaList()
             .navigationTitle(L("月份进度与历史")).navigationBarTitleDisplayMode(.inline)
     }
 }
 
-private struct MonthProgressRow: View {
-    let month: MonthProgress
-    private var fraction: Double { Double(month.decided) / Double(max(1, month.total)) }
-    private var completed: Bool { month.unreviewed == 0 && month.total > 0 }
-    private var percentText: String {
-        fraction.formatted(.percent.precision(.fractionLength(0)).locale(AppLanguage.shared.locale))
-    }
+private struct ProgressOverview: View {
+    let overview: OrganizeOverviewStats
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(month.title).font(.headline)
-                if completed {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.seal.fill")
-                        Text(L("已打卡"))
-                    }
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(KachaPalette.warm)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(KachaPalette.warmSoft, in: Capsule(style: .continuous))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(spacing: 18))
+        layout {
+            ZStack {
+                KachaProgressRing(fraction: overview.fraction, tint: KachaPalette.accent,
+                                  track: KachaPalette.surface, lineWidth: 7)
+                Text(overview.fraction.formatted(.percent.precision(.fractionLength(0)).locale(AppLanguage.shared.locale)))
+                    .font(.system(.title3, design: .rounded, weight: .bold))
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                    .foregroundStyle(KachaPalette.ink).padding(10)
+            }
+            .frame(width: 86, height: 86)
+            .accessibilityLabel(L("总整理进度"))
+            .accessibilityValue(overview.fraction.formatted(.percent.locale(AppLanguage.shared.locale)))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("总整理进度")).font(.subheadline.weight(.medium)).foregroundStyle(KachaPalette.secondary)
+                Text(L("已整理 %@ / %@ 张", String(overview.decidedCount), String(overview.totalPhotos)))
+                    .font(.headline).monospacedDigit().foregroundStyle(KachaPalette.ink)
+                Text(L("已完成 %@ / %@ 个月", String(overview.completedMonths), String(overview.totalMonths)))
+                    .font(.footnote).monospacedDigit().foregroundStyle(KachaPalette.secondary)
+                if overview.estimatedFreedBytes > 0 {
+                    Text(L("累计约释放 %@", PhotoStorageEstimator.formatted(overview.estimatedFreedBytes)))
+                        .font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(KachaPalette.accent)
                 }
-                Spacer(minLength: 8)
-                Text(percentText)
-                    .font(.subheadline.weight(.semibold)).monospacedDigit()
-                    .foregroundStyle(completed ? KachaPalette.warm : KachaPalette.accent)
             }
-            KachaProgressBar(value: Double(month.decided), total: Double(max(1, month.total)),
-                             tint: completed ? KachaPalette.warm : KachaPalette.accent, height: 4)
-                .accessibilityLabel(L("月份进度"))
-            HStack {
-                Text(L("已决定 %@ / %@", String(month.decided), String(month.total)))
-                    .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(KachaPalette.ink)
-                Spacer(minLength: 8)
-                Text(L("未整理 %@ · 稍后 %@ · 已确认删除 %@", String(month.unreviewed), String(month.later), String(month.deleted)))
-                    .font(.caption).monospacedDigit().foregroundStyle(KachaPalette.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 9)
+    }
+}
+
+private struct MonthProgressRow: View {
+    let month: MonthProgress
+    @Environment(AppStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var completed: Bool { month.unreviewed == 0 && month.total > 0 }
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 14))
+        layout {
+            Group {
+                if let id = month.coverID, !store.isProtected(id), let photo = store.photo(id) {
+                    PhotoImage(photo: photo, thumbnailSize: 225)
+                } else {
+                    Image(systemName: completed ? "checkmark" : "calendar")
+                        .font(.title2).foregroundStyle(KachaPalette.accent)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(KachaPalette.surface)
+                }
             }
-        }.padding(.vertical, 6).accessibilityElement(children: .combine)
+            .frame(width: 64, height: 72).clipShape(.rect(cornerRadius: 12))
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(month.title).font(.headline).foregroundStyle(KachaPalette.ink)
+                    Spacer(minLength: 0)
+                    if completed {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(KachaPalette.accent)
+                            .accessibilityLabel(L("已打卡"))
+                    } else if !typeSize.isAccessibilitySize {
+                        Text(L("%@ / %@", String(month.decided), String(month.total)))
+                            .font(.footnote.weight(.semibold)).foregroundStyle(KachaPalette.secondary)
+                            .monospacedDigit().lineLimit(1)
+                    }
+                }
+                KachaProgressBar(value: Double(month.decided), total: Double(max(1, month.total)),
+                                 tint: KachaPalette.accent, height: 4)
+                    .accessibilityLabel(L("月份进度"))
+                if typeSize.isAccessibilitySize || completed {
+                    Text(L("已决定 %@ / %@", String(month.decided), String(month.total)))
+                        .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(KachaPalette.ink)
+                }
+                if !completed || month.later > 0 {
+                    Text(L("未整理 %@ · 稍后 %@ · 已确认删除 %@", String(month.unreviewed), String(month.later), String(month.deleted)))
+                        .font(.caption).monospacedDigit().foregroundStyle(KachaPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.vertical, 4).accessibilityElement(children: .combine)
     }
 }
 
@@ -122,6 +146,7 @@ private struct MonthHistoryView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var replacing = false
+    @State private var preset: RoundPreset = .unreviewed
     @State private var starting = false
     @State private var revisiting: PhotoHistoryRecord?
     @State private var detail: PhotoItem?
@@ -152,14 +177,21 @@ private struct MonthHistoryView: View {
                 if month.start != nil {
                     Section {
                         Button {
-                            if store.session != nil { replacing = true } else { begin() }
+                            request(.unreviewed)
                         } label: {
-                            Text(L("随机整理这个月20张"))
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(startEnabled ? KachaPalette.accent : KachaPalette.tertiary)
+                            Label(current.unreviewed == 0 ? L("已看完这个月") : L("整理余下的 %@ 张", String(current.unreviewed)), systemImage: current.unreviewed == 0 ? "checkmark.circle" : "rectangle.stack")
+                                .font(.body.weight(.medium)).frame(minHeight: 42)
                         }
                         .disabled(!startEnabled)
                         .accessibilityIdentifier("history.startMonth")
+                        if current.unreviewed > 20 {
+                            Button { request(.randomTwenty) } label: {
+                                Label(L("随机整理这个月20张"), systemImage: "shuffle")
+                                    .font(.body).frame(minHeight: 42)
+                            }
+                            .disabled(!startEnabled)
+                            .accessibilityIdentifier("history.randomMonth")
+                        }
                     }
                 }
                 Section(L("已保存的决定")) {
@@ -205,7 +237,7 @@ private struct MonthHistoryView: View {
         }.kachaList()
             .navigationTitle(month.title).navigationBarTitleDisplayMode(.inline)
             .sheet(item: $detail) { PhotoDetailView(photo: $0) }
-            .confirmationDialog(L("开始新的整理？"), isPresented: $replacing, titleVisibility: .visible) {
+            .alert(L("开始新的整理？"), isPresented: $replacing) {
                 Button(L("开始新一组")) { begin() }
                 Button(L("取消"), role: .cancel) {}
             } message: { Text(L("未看的照片仍留在相册中。之前的待删和稍后记录会单独保留。")) }
@@ -232,11 +264,16 @@ private struct MonthHistoryView: View {
         }
     }
 
+    private func request(_ choice: RoundPreset) {
+        preset = choice
+        if store.session != nil { replacing = true } else { begin() }
+    }
+
     private func begin() {
         // A selected historical month is a fixed range, not the current month preset.
         guard !starting else { return }
         starting = true
-        let request = SavedRound(source: store.source, title: "", scope: scope, preset: .randomTwenty)
+        let request = SavedRound(source: store.source, title: "", scope: scope, preset: preset)
         Task {
             defer { starting = false }
             if await store.startRound(request) { onStart() }

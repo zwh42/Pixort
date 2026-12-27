@@ -20,8 +20,12 @@ struct ReviewView: View {
     }
     @State private var sheet: Sheet?
     @State private var related = [String: PhotoGroup]()
+    @State private var relatedRevision: AppStore.ReviewGroupRevision?
     @State private var selected: Set<String> = []
+    @State private var grid = false
     @State private var confirmationIDs: Set<String> = []
+    @State private var favoritesAtConfirmation: Set<String> = []
+    @State private var groupsAtConfirmation: Set<String> = []
     @State private var confirming = false
     @State private var remainingAtConfirmation = 0
     @State private var initialized = false
@@ -50,7 +54,7 @@ struct ReviewView: View {
         return false
     }
 
-    private func reviewList(_ records: [PendingReview], eligibleIDs: Set<String>) -> some View {
+    private func reviewList(_ records: [PendingReview], eligibleIDs: Set<String>, favorites: Set<String>) -> some View {
         let marked = records.filter { $0.intent == .delete }
         let deferred = records.filter { $0.intent == .later }
         let allSelected = !eligibleIDs.isEmpty && eligibleIDs.isSubset(of: selected)
@@ -62,37 +66,38 @@ struct ReviewView: View {
                             .id("review.latestResult")
                     }
                 }
-                if global && !showsDeletionSummary && !marked.isEmpty {
-                    Section {
-                        Text(L("请重新勾选本次要删除的照片。"))
-                            .font(.subheadline).foregroundStyle(KachaPalette.secondary)
-                            .listRowInsets(EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4))
-                            .listRowBackground(Color.clear)
-                    }
-                }
                 if !marked.isEmpty {
                     Section {
-                        ForEach(marked) { record in markedRow(record) }
-                    } header: {
-                        HStack(spacing: 12) {
-                            if !typeSize.isAccessibilitySize {
-                                Text(L("待复核 %@ 项", String(marked.count)))
-                                    .font(.footnote.weight(.semibold)).foregroundStyle(KachaPalette.secondary)
+                        if !favorites.isEmpty { favoriteReminder(favorites) }
+                        if grid, !typeSize.isAccessibilitySize, marked.count > 1 {
+                            contactSheet(marked)
+                        } else {
+                            ForEach(marked) { record in
+                                markedRow(record, enlarged: !global && marked.count == 1 && !typeSize.isAccessibilitySize)
                             }
-                            Spacer(minLength: 8)
-                            Button(allSelected ? L("取消全选") : (typeSize.isAccessibilitySize ? L("全选") : L("全选待删"))) {
-                                KachaHaptics.selection()
-                                if allSelected { selected.removeAll() }
-                                else {
-                                    explicitSelections.formUnion(eligibleIDs)
-                                    selected.formUnion(eligibleIDs)
+                        }
+                    } header: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if global && !showsDeletionSummary {
+                                Text(eligibleIDs.isDisjoint(with: selected) ? L("请重新勾选本次要删除的照片。") : L("本次只处理勾选的照片。"))
+                                    .font(.subheadline).foregroundStyle(KachaPalette.secondary)
+                            }
+                            HStack(spacing: 8) {
+                                if !typeSize.isAccessibilitySize {
+                                    Text(L("待复核 %@ 项", String(marked.count)))
+                                        .font(.subheadline.weight(.semibold)).foregroundStyle(KachaPalette.ink)
                                 }
-                            }.font(.subheadline.weight(.semibold))
-                                .foregroundStyle(KachaPalette.accent)
-                                .frame(minHeight: 44)
-                                .accessibilityValue(typeSize.isAccessibilitySize ? L("待复核 %@ 项", String(marked.count)) : "")
-                                .accessibilityIdentifier("review.selectAll")
-                                .disabled(eligibleIDs.isEmpty || store.deleting)
+                                Spacer(minLength: 8)
+                                if !typeSize.isAccessibilitySize && marked.count > 1 {
+                                    Button { grid.toggle() } label: {
+                                        Image(systemName: grid ? "list.bullet" : "square.grid.2x2")
+                                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                                    }
+                                    .accessibilityLabel(grid ? L("切换为列表") : L("切换为网格"))
+                                    .accessibilityIdentifier("review.layout")
+                                }
+                                selectAllButton(eligibleIDs, allSelected: allSelected, total: marked.count)
+                            }
                         }.textCase(nil)
                     }
                 }
@@ -106,24 +111,75 @@ struct ReviewView: View {
                     }
                 }
                 if records.isEmpty && !showsDeletionSummary {
-                    Text(L("没有待复核照片")).foregroundStyle(KachaPalette.secondary)
+                    Label(L("没有待复核照片"), systemImage: "checkmark.circle")
+                        .foregroundStyle(KachaPalette.secondary)
                 }
             }
             .listRowBackground(KachaPalette.glassRow)
             .listRowSeparatorTint(KachaPalette.rule)
         }
         .kachaList()
+        .contentMargins(.top, 6, for: .scrollContent)
+        .contentMargins(.bottom, 22, for: .scrollContent)
+    }
+
+    private func selectAllButton(_ eligibleIDs: Set<String>, allSelected: Bool, total: Int) -> some View {
+        Button {
+            KachaHaptics.selection()
+            if allSelected { selected.removeAll() }
+            else {
+                explicitSelections.formUnion(eligibleIDs)
+                selected.formUnion(eligibleIDs)
+            }
+        } label: {
+            Text(allSelected ? L("取消全选") : L("全选"))
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.font(.subheadline.weight(.semibold))
+            .foregroundStyle(KachaPalette.accent)
+            .frame(minHeight: 44)
+            .accessibilityValue(typeSize.isAccessibilitySize ? L("待复核 %@ 项", String(total)) : "")
+            .accessibilityIdentifier("review.selectAll")
+            .disabled(eligibleIDs.isEmpty || store.deleting)
+    }
+
+    private func favoriteReminder(_ favorites: Set<String>) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            HStack(spacing: 7) {
+                Image(systemName: "heart.fill").accessibilityHidden(true)
+                Text(L("含 %@ 项收藏", String(favorites.count)))
+            }
+                .foregroundStyle(KachaPalette.danger)
+                .font(.footnote.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            Button {
+                KachaHaptics.selection()
+                selected.subtract(favorites)
+                explicitSelections.subtract(favorites)
+            } label: {
+                Text(L("排除收藏")).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless).font(.footnote.weight(.semibold))
+            .frame(minHeight: 44).accessibilityIdentifier("review.deselectFavorites")
+        }
+        .padding(.horizontal, 14)
+        .background(KachaPalette.dangerSoft, in: .rect(cornerRadius: 16))
+        .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 7, trailing: 0))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     var body: some View {
         let records = self.records
+        let revision = store.reviewGroupRevision
         let eligible = eligibleIDs(in: records)
         let submittable = eligible.intersection(selected)
         let finishedReview = (showsDeletionSummary || onFinishSwipe != nil) && records.isEmpty
         let reviewing = deletion.phase == .review
         ZStack {
             if reviewing {
-                reviewList(records, eligibleIDs: eligible)
+                reviewList(records, eligibleIDs: eligible, favorites: store.favoriteIDs(in: submittable))
                     .transition(.opacity)
             } else {
                 DeletionTransitionView(transition: deletion)
@@ -152,7 +208,7 @@ struct ReviewView: View {
         .onChange(of: reduceMotion) { _, reduced in
             if reduced { deletion.discardPreview() }
         }
-        .alert(L("确认处理已选的 %@ 项？", String(confirmationIDs.count)), isPresented: $confirming) {
+        .alert(store.source == .demo ? L("移除 %@ 项演示样例？", String(confirmationIDs.count)) : L("确认删除已选的 %@ 项？", String(confirmationIDs.count)), isPresented: $confirming) {
             Button(store.source == .demo ? L("确认处理") : L("继续系统删除"), role: .destructive) {
                 submit()
             }
@@ -172,14 +228,17 @@ struct ReviewView: View {
             case .revisit(let record): DeferredSwipeView(record: record)
             }
         }
-        .task(id: store.scopeRevision) {
+        .task(id: revision) {
             let ids = Set(records.filter { $0.intent == .delete }.map { $0.photo.id })
             let result = await store.reviewGroups(for: ids)
-            if !Task.isCancelled { related = result }
+            guard !Task.isCancelled, revision == store.reviewGroupRevision else { return }
+            related = result
+            relatedRevision = revision
         }
         .task {
             guard !initialized else { return }
             initialized = true
+            grid = records.lazy.filter { $0.intent == .delete }.prefix(3).count == 3
             if !reduceMotion, !records.isEmpty { _ = SandPipeline.shared }
             store.markRecoveryReviewed()
             // Home and the library observer keep assets current; entering review must not rescan the library.
@@ -201,10 +260,19 @@ struct ReviewView: View {
 
     private var confirmationMessage: String {
         let demo = confirmationSource == .demo
-        let explanation = demo ? L("仅处理演示样例，不会改变系统相册。") : L("只有本次勾选的照片会提交系统确认。未选中及不可处理项目继续保留。")
-        guard remainingAtConfirmation > 0 else { return explanation }
-        let remaining = L("待删清单中另有 %@ 项，本次不处理。", String(remainingAtConfirmation))
-        return remaining + "\n" + (demo ? explanation : L("系统会再次确认。开启 iCloud 照片后，删除会同步到其他设备。"))
+        var lines: [String] = []
+        if !favoritesAtConfirmation.isEmpty {
+            lines.append(L("所选项目中有 %@ 项是收藏。", String(favoritesAtConfirmation.count)))
+        }
+        if !groupsAtConfirmation.isEmpty {
+            lines.append(L("有 %@ 组照片全部选中，组内不会留下任何一张。", String(groupsAtConfirmation.count)))
+        }
+        if remainingAtConfirmation > 0 {
+            lines.append(L("待删清单中另有 %@ 项，本次不处理。", String(remainingAtConfirmation)))
+        }
+        lines.append(demo ? L("仅处理演示样例，不会改变系统相册。") :
+                        L("系统会再次确认。开启 iCloud 照片后，删除会同步到其他设备。"))
+        return lines.joined(separator: "\n")
     }
 
     private func submit() {
@@ -218,11 +286,30 @@ struct ReviewView: View {
                 deletion.resolve(success: false)
                 return
             }
+            guard store.favoriteIDs(in: ids).isSubset(of: favoritesAtConfirmation) else {
+                deletion.resolve(success: false)
+                store.notice = "收藏状态已变，请重新确认。"
+                return
+            }
+            // A new group can appear while the confirmation is on screen.
+            // Never commit a multi-photo selection against an unfinished scan.
+            guard ids.count < 2 || relatedRevision == store.reviewGroupRevision,
+                  ReviewSelection.entireGroups(in: related, submitting: ids).isSubset(of: groupsAtConfirmation) else {
+                deletion.resolve(success: false)
+                store.notice = "同组照片有变化，请重新确认。"
+                return
+            }
             await store.commitDeletion(ids: ids) { success in
                 deletion.resolve(success: success)
                 if success, deletion.phase == .review { KachaHaptics.success() }
             }
         }
+    }
+
+    private func submissionTitle(count: Int, compact: Bool) -> String {
+        guard count > 0 else { return L("请先选择照片") }
+        if compact { return store.source == .demo ? L("处理 %@", String(count)) : L("删除 %@", String(count)) }
+        return store.source == .demo ? L("处理 %@ 项演示样例", String(count)) : L("删除已选 %@ 项", String(count))
     }
 
     private func reviewActions(finishedReview: Bool, submittable: Set<String>, records: [PendingReview]) -> some View {
@@ -231,7 +318,7 @@ struct ReviewView: View {
                 Button {
                     if let onFinishSwipe { onFinishSwipe() } else { dismiss() }
                 } label: {
-                    Text(L("完成")).frame(maxWidth: .infinity, minHeight: 24)
+                    Text(onFinishSwipe == nil ? L("完成") : L("查看本轮小结")).frame(maxWidth: .infinity, minHeight: 24)
                 }
                 .buttonStyle(KachaButtonStyle(emphasis: .primary))
                 .padding(.horizontal, 20)
@@ -257,15 +344,21 @@ struct ReviewView: View {
                         } label: {
                             if typeSize.isAccessibilitySize {
                                 Image(systemName: "arrow.uturn.backward")
-                                    .frame(width: 52, height: 52).accessibilityLabel(L("保留所选"))
-                            } else { Text(L("保留所选")).frame(minHeight: 44) }
+                                    .frame(width: 52, height: 52).accessibilityLabel(L("移出待删"))
+                            } else {
+                                Label(L("移出待删"), systemImage: "arrow.uturn.backward")
+                                    .frame(minHeight: 44)
+                            }
                         }.font(.subheadline.weight(.semibold))
+                            .accessibilityHint(L("保留所选照片，并移出待删清单"))
                             .accessibilityIdentifier("review.keepSelected")
                             .disabled(submittable.isEmpty || store.deleting)
                     }.padding(.horizontal, 20)
                     Button {
                         KachaHaptics.delete()
                         confirmationIDs = submittable
+                        favoritesAtConfirmation = store.favoriteIDs(in: submittable)
+                        groupsAtConfirmation = ReviewSelection.entireGroups(in: related, submitting: submittable)
                         remainingAtConfirmation = ReviewSelection.remainingCount(records, submitting: submittable)
                         confirmationSource = store.source
                         confirming = true
@@ -276,14 +369,13 @@ struct ReviewView: View {
                     } label: {
                         HStack(spacing: 8) {
                             if store.deleting { ProgressView().tint(.white) }
-                            Text(typeSize.isAccessibilitySize
-                                 ? (store.source == .demo ? L("处理 %@", String(submittable.count)) : L("删除 %@", String(submittable.count)))
-                                 : (store.source == .demo ? L("处理 %@ 项演示样例", String(submittable.count)) : L("删除已选 %@ 项", String(submittable.count))))
+                            Text(submissionTitle(count: submittable.count, compact: typeSize.isAccessibilitySize))
                         }.frame(maxWidth: .infinity, minHeight: 24)
                     }.buttonStyle(KachaButtonStyle(emphasis: .destructive))
-                        .disabled(submittable.isEmpty || store.deleting)
+                        .disabled(submittable.isEmpty || store.deleting ||
+                                  (submittable.count > 1 && relatedRevision != store.reviewGroupRevision))
                         .accessibilityIdentifier("review.commit")
-                        .accessibilityLabel(store.source == .demo ? L("处理 %@ 项演示样例", String(submittable.count)) : L("删除已选 %@ 项", String(submittable.count)))
+                        .accessibilityLabel(submissionTitle(count: submittable.count, compact: false))
                         .padding(.horizontal, 20)
                     if !typeSize.isAccessibilitySize {
                         Text(store.source == .demo ? L("仅处理演示样例，不会改变系统相册。") : L("系统会再次确认。开启 iCloud 照片后，删除会同步到其他设备。"))
@@ -312,17 +404,19 @@ struct ReviewView: View {
         }
     }
 
-    @ViewBuilder private func preview(_ record: PendingReview) -> some View {
+    @ViewBuilder private func preview(_ record: PendingReview, hideImage: Bool = false) -> some View {
         if let photo = store.photo(record.photo.id) {
             Button { sheet = .detail(photo) } label: {
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                     : AnyLayout(HStackLayout(spacing: 12))
                 layout {
-                    PhotoImage(photo: photo, thumbnailSize: 264)
-                        .frame(width: 84, height: 84)
-                        .clipShape(.rect(cornerRadius: 12))
-                        .accessibilityHidden(true)
+                    if !hideImage {
+                        PhotoImage(photo: photo, thumbnailSize: 264)
+                            .frame(width: 84, height: 84)
+                            .clipShape(.rect(cornerRadius: 12))
+                            .accessibilityHidden(true)
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         if let date = photo.createdAt {
                             let style = Date.FormatStyle(date: typeSize.isAccessibilitySize ? .numeric : .abbreviated,
@@ -336,9 +430,13 @@ struct ReviewView: View {
                             Text(photo.subtitle).font(.subheadline.weight(.semibold)).foregroundStyle(KachaPalette.ink)
                         }
                         if let place = photo.place?.names.last?.title { Text(place) }
+                        if photo.isFavorite {
+                            Label(L("系统已收藏"), systemImage: "heart.fill")
+                                .font(.caption.weight(.medium)).foregroundStyle(KachaPalette.danger)
+                        }
                         if record.reason != .marked {
                             Text(record.reason.title)
-                                .foregroundStyle(record.intent == .later ? KachaPalette.secondary : KachaPalette.danger)
+                                .foregroundStyle(record.intent == .later || record.reason == .cancelled ? KachaPalette.secondary : KachaPalette.danger)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -346,7 +444,7 @@ struct ReviewView: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("review.preview.\(record.photo.id)")
+            }.buttonStyle(.plain).accessibilityIdentifier(hideImage ? "review.caption.\(record.photo.id)" : "review.preview.\(record.photo.id)")
                 .accessibilityHint(L("查看详情"))
         } else {
             Image(systemName: "photo.badge.exclamationmark")
@@ -386,11 +484,14 @@ struct ReviewView: View {
         .padding(.vertical, 4)
     }
 
-    private func markedRow(_ record: PendingReview) -> some View {
+    private func markedRow(_ record: PendingReview, enlarged: Bool) -> some View {
         let isSelected = selected.contains(record.photo.id)
         return VStack(alignment: .leading, spacing: 4) {
+            if enlarged, let photo = store.photo(record.photo.id) {
+                printPreview(photo, fullWidth: true)
+            }
             HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
-                preview(record)
+                preview(record, hideImage: enlarged)
                 if !accessible(record) && record.reason != .submitting {
                     Button(L("移出清单")) {
                         store.resolveReview(record.photo.id, decision: .keep)
@@ -401,24 +502,7 @@ struct ReviewView: View {
                     selectionButton(record, isSelected: isSelected)
                 }
             }
-            if let group = related[record.photo.id], accessible(record) {
-                let kept = group.memberIDs.filter { store.history.record($0, source: store.source)?.status == .keep }.count
-                let all = group.memberIDs.allSatisfy(selected.contains)
-                let title = all ? L("整组已选待删，查看同组") : kept > 0 ? L("查看同组保留的 %@ 张", String(kept)) : L("查看同组照片")
-                Button { sheet = .related(group, record.photo.id) } label: {
-                    HStack(spacing: 8) {
-                        if !typeSize.isAccessibilitySize {
-                            Image(systemName: all ? "exclamationmark.triangle" : "square.on.square")
-                                .accessibilityHidden(true)
-                        }
-                        Text(title).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.footnote.weight(.medium))
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .foregroundStyle(all ? KachaPalette.danger : KachaPalette.accent)
-                }.buttonStyle(.borderless).accessibilityIdentifier("review.related.\(record.photo.id)")
-            }
+            compareButton(record)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(L("移出清单")) { KachaHaptics.selection(); store.resolveReview(record.photo.id, decision: .keep) }
@@ -431,6 +515,47 @@ struct ReviewView: View {
             }
         }
         .accessibilityAction(named: L("移出清单")) { store.resolveReview(record.photo.id, decision: .keep) }
+    }
+
+    @ViewBuilder private func compareButton(_ record: PendingReview, compact: Bool = false) -> some View {
+        if let group = related[record.photo.id], accessible(record) {
+            let kept = group.memberIDs.filter { store.history.record($0, source: store.source)?.status == .keep }.count
+            let all = group.memberIDs.allSatisfy { selected.contains($0) && !store.undeletableIDs.contains($0) }
+            if all {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+                    Text(L("本组 %@ 张全选待删", String(group.memberIDs.count)))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("review.entireGroup.\(record.photo.id)")
+                }
+                .font(.caption.weight(.medium)).foregroundStyle(KachaPalette.danger)
+                .padding(.vertical, 4)
+            }
+            let title = kept > 0 ? L("查看同组保留的 %@ 张", String(kept)) : L("比较同组")
+            Button { sheet = .related(group, record.photo.id) } label: {
+                HStack(spacing: 5) {
+                    if !typeSize.isAccessibilitySize {
+                        Image(systemName: "square.on.square").accessibilityHidden(true)
+                    }
+                    Text(compact ? L("比较同组") : title).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if compact && kept > 0 {
+                        Spacer(minLength: 2)
+                        HStack(spacing: 3) { Image(systemName: "checkmark"); Text(String(kept)) }
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    if !compact {
+                        Image(systemName: "chevron.right").font(.caption2.bold()).accessibilityHidden(true)
+                    }
+                }
+                .font(.footnote.weight(.medium))
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+                .foregroundStyle(KachaPalette.accent)
+            }.buttonStyle(.borderless).accessibilityIdentifier("review.related.\(record.photo.id)")
+                .accessibilityLabel(title)
+        }
     }
 
     private func selectionButton(_ record: PendingReview, isSelected: Bool) -> some View {
@@ -453,5 +578,97 @@ struct ReviewView: View {
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .disabled(!accessible(record) || record.reason == .submitting || store.deleting)
             .accessibilityIdentifier("review.select.\(record.photo.id)")
+    }
+}
+
+// Keep the virtualisation of List for long queues. A row materialises at most
+// two local thumbnails. Either layout uses the same selected IDs and checks.
+private extension ReviewView {
+    func contactSheet(_ records: [PendingReview]) -> some View {
+        ForEach(0..<((records.count + 1) / 2), id: \.self) { row in
+            HStack(alignment: .top, spacing: 10) {
+                contactPrint(records[row * 2])
+                if row * 2 + 1 < records.count {
+                    contactPrint(records[row * 2 + 1])
+                } else {
+                    Color.clear.frame(maxWidth: .infinity).frame(height: 1)
+                }
+            }
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
+        }
+    }
+
+    func contactPrint(_ record: PendingReview) -> some View {
+        let id = record.photo.id
+        let photo = store.photo(id)
+        return VStack(alignment: .leading, spacing: 0) {
+            if let photo {
+                printPreview(photo, fullWidth: false)
+            } else {
+                Image(systemName: "photo.badge.exclamationmark").font(.title2)
+                    .frame(maxWidth: .infinity, minHeight: 144)
+                    .background(KachaPalette.surface, in: .rect(cornerRadius: 14))
+            }
+            HStack(spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let date = photo?.createdAt {
+                        Text(date.formatted(.dateTime.year().month(.abbreviated).day().locale(AppLanguage.shared.locale)))
+                            .font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.78)
+                        Text(date.formatted(.dateTime.hour().minute().second().locale(AppLanguage.shared.locale)))
+                            .font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.78)
+                            .foregroundStyle(KachaPalette.secondary)
+                    } else {
+                        Text(photo?.subtitle ?? L("照片当前无法访问")).font(.caption)
+                    }
+                }.padding(.leading, 5).frame(maxWidth: .infinity, alignment: .leading)
+                if accessible(record) || record.reason == .submitting {
+                    selectionButton(record, isSelected: selected.contains(id))
+                } else {
+                    Button {
+                        store.resolveReview(id, decision: .keep)
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless).accessibilityLabel(L("移出清单"))
+                    .accessibilityIdentifier("review.keep.\(id)")
+                }
+            }
+            .padding(.top, 3)
+            if record.reason != .marked {
+                Text(record.reason.title).font(.caption)
+                    .foregroundStyle(record.reason == .cancelled ? KachaPalette.secondary : KachaPalette.danger)
+                    .padding(.horizontal, 5).padding(.bottom, 4)
+            }
+            compareButton(record, compact: true).padding(.horizontal, 5)
+        }
+        .padding(6)
+        .frame(maxWidth: .infinity)
+        .background(KachaPalette.glassRow, in: .rect(cornerRadius: 20))
+        .contextMenu {
+            Button(L("移出清单"), systemImage: "arrow.uturn.backward") {
+                KachaHaptics.selection()
+                store.resolveReview(id, decision: .keep)
+            }.disabled(record.reason == .submitting)
+        }
+    }
+
+    func printPreview(_ photo: PhotoItem, fullWidth: Bool) -> some View {
+        Button { sheet = .detail(photo) } label: {
+            PhotoImage(photo: photo, fit: fullWidth, thumbnailSize: fullWidth ? 1080 : 510, printCorners: fullWidth ? 14 : 0)
+                .frame(height: fullWidth ? min(275, max(122, 320 / photo.printAspectRatio)) : 144)
+                .clipShape(.rect(cornerRadius: 14))
+                .overlay(alignment: .bottomLeading) {
+                    if photo.isFavorite && !fullWidth { PhotoCornerMark(symbol: "heart.fill") }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel([photo.subtitle, photo.createdAt.map { LDate($0, time: true) },
+                             photo.isFavorite ? L("系统已收藏") : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityHint(L("查看详情"))
+        .accessibilityIdentifier("review.preview.\(photo.id)")
     }
 }

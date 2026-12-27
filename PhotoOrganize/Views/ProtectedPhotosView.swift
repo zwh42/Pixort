@@ -15,7 +15,7 @@ struct ProtectedPhotosView: View {
                 }
                 Section(store.source.title) {
                     if store.protectedPhotos.isEmpty {
-                        ContentUnavailableView(L("还没有受保护照片"), systemImage: "lock",
+                        ContentUnavailableView(L("还没有受保护照片"), systemImage: "shield",
                             description: Text(L("整理时点击“保护照片”，就能将喜欢的照片放在这里。")))
                     }
                     ForEach(store.protectedPhotos) { record in
@@ -37,7 +37,7 @@ struct ProtectedPhotosView: View {
                                         .background(KachaPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 }
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Label(L("已保护"), systemImage: "lock.fill")
+                                    Label(L("已保护"), systemImage: "checkmark.shield.fill")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(KachaPalette.accent)
                                         .padding(.horizontal, 8).padding(.vertical, 3)
@@ -49,7 +49,7 @@ struct ProtectedPhotosView: View {
                                 }
                             }
                             Button { unlocking = record } label: {
-                                Label(L("解除保护"), systemImage: "lock.open").font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                                Label(L("解除保护"), systemImage: "shield.slash").font(.subheadline.weight(.medium)).frame(minHeight: 44)
                             }.buttonStyle(.borderless).accessibilityIdentifier("protected.unlock.\(record.photo.id)")
                         }.padding(.vertical, 4)
                     }

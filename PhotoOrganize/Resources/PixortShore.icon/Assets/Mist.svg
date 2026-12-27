@@ -1,0 +1,11 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="Mist" x1="16%" y1="0%" x2="85%" y2="92%">
+      <stop offset="0%" stop-color="#9DBAB9"/>
+      <stop offset="64%" stop-color="#FAF7F0"/>
+      <stop offset="88%" stop-color="#E4EEEA"/>
+      <stop offset="100%" stop-color="#88ABA8"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#Mist)" transform="rotate(6 512 512)"><rect x="229" y="229" width="641" height="609" rx="111"/></g>
+</svg>

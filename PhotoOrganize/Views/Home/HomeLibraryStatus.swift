@@ -1,6 +1,38 @@
 import SwiftUI
 import Photos
 
+/// Use the presenting scene of this button, including when it lives in Settings.
+/// The anchor is weak so it doesn't keep a dismissed sheet or list row alive.
+private struct PhotoSelectionAnchor: UIViewControllerRepresentable {
+    final class Reference { weak var controller: UIViewController? }
+    let reference: Reference
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        let controller = UIViewController()
+        controller.view.isUserInteractionEnabled = false
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIViewController, context: Context) {
+        reference.controller = controller
+    }
+}
+
+struct LimitedPhotoSelectionButton<Label: View>: View {
+    @Environment(AppStore.self) private var store
+    @State private var anchor = PhotoSelectionAnchor.Reference()
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button {
+            if let controller = anchor.controller { store.editPhotoAccess(from: controller) }
+        } label: { label() }
+        .background { PhotoSelectionAnchor(reference: anchor).allowsHitTesting(false).accessibilityHidden(true) }
+        .accessibilityIdentifier("library.editSelection")
+        .disabled(store.deleting || store.filing)
+    }
+}
+
 private struct HomeDashboardRow<Status: View>: View {
     let title: String
     let symbol: String

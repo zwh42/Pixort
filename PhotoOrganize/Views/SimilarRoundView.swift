@@ -40,11 +40,6 @@ struct GroupPreviewView: View {
                 } else if photos.count > 1 {
                     ScrollView {
                         LazyVStack(spacing: 20) {
-                            if group.kind == .similar {
-                                Button(L("这组不相似")) {
-                                    if store.correctSimilarity(group, restore: false) { dismissedGroup = true }
-                                }.buttonStyle(.bordered).accessibilityIdentifier("group.dismiss")
-                            }
                             ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
                                 GroupPhotoPanel(
                                     photo: photo, current: photo.id == currentID,
@@ -59,6 +54,19 @@ struct GroupPreviewView: View {
                         .padding(.bottom, 20)
                     }
                     .accessibilityIdentifier("similar.photos")
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if group.kind == .similar {
+                            Button {
+                                if store.correctSimilarity(group, restore: false) { dismissedGroup = true }
+                            } label: {
+                                Label(L("忽略这个分组"), systemImage: "rectangle.on.rectangle.slash")
+                                    .font(.footnote.weight(.medium)).foregroundStyle(KachaPalette.secondary)
+                                    .frame(minHeight: 44)
+                            }
+                            .accessibilityIdentifier("group.dismiss")
+                            .kachaDock()
+                        }
+                    }
                 } else {
                     ContentUnavailableView(L("照片当前无法访问"), systemImage: "photo.badge.exclamationmark")
                 }
@@ -112,13 +120,12 @@ private struct GroupPhotoPanel: View {
     @State private var allowNetwork = false
 
     private var imageRatio: CGFloat {
-        guard photo.pixelWidth > 0, photo.pixelHeight > 0 else { return 1.5 }
-        return min(4, CGFloat(photo.pixelWidth) / CGFloat(photo.pixelHeight))
+        min(4, max(0.6, photo.printAspectRatio))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ZoomablePhotoStage(showsZoomControl: true) {
+            ZoomablePhotoStage(aspect: photo.printAspectRatio, showsZoomControl: true) {
                 PhotoImage(photo: photo, fit: true, allowNetwork: allowNetwork) { id, success in
                     if id == photo.id { previewUnavailable = !success }
                 }
@@ -133,9 +140,9 @@ private struct GroupPhotoPanel: View {
                 if current {
                     Text(L("当前照片"))
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(KachaPalette.warm)
+                        .foregroundStyle(KachaPalette.ink)
                         .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(KachaPalette.warmSoft, in: Capsule())
+                        .background(.regularMaterial, in: Capsule())
                         .padding(12)
                         .allowsHitTesting(false)
                         .accessibilityIdentifier("group.current")
@@ -204,11 +211,14 @@ private struct GroupPhotoPanel: View {
     }
 }
 
-private struct LinkedComparison: View {
+struct LinkedComparison: View {
     let photos: [PhotoItem]
     let suggestion: (id: String, signal: ShotQuality.Signal)?
+    var selected: Set<String>? = nil
     @State private var zoom = PhotoZoom()
     @State private var alternateID: String?
+    @State private var labelsVisible = true
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let first = photos[0]
@@ -222,37 +232,61 @@ private struct LinkedComparison: View {
                         ForEach(photos.dropFirst()) { photo in
                             Button { alternateID = photo.id } label: {
                                 PhotoImage(photo: photo, thumbnailSize: 180)
-                                    .frame(width: 58, height: 62).clipShape(.rect(cornerRadius: 9)).padding(3)
-                                    .overlay { if photo.id == other.id {
-                                        RoundedRectangle(cornerRadius: 12).stroke(KachaPalette.accent, lineWidth: 2)
-                                    } }
+                                    .frame(width: 58, height: 62).clipShape(.rect(cornerRadius: 9))
+                                    .overlay(alignment: .bottomLeading) {
+                                        if photo.isFavorite { PhotoCornerMark(symbol: "heart.fill") }
+                                    }
+                                    .printSelection(photo.id == other.id, radius: 9).padding(3)
                             }
                             .accessibilityLabel(L("对比照片") + " " + String((photos.firstIndex(of: photo) ?? 0) + 1))
                             .accessibilityAddTraits(photo.id == other.id ? .isSelected : [])
                             .accessibilityIdentifier("linked.\(photo.id)")
                         }
                     }.padding(.horizontal, 2)
-                }.frame(height: 70)
+                }.defaultScrollAnchor(.center, for: .alignment).frame(height: 72)
             }
-            Text(L("双击或捏合任一照片，同时缩放两张。")).font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                if !typeSize.isAccessibilitySize {
+                    Text(L("双击或捏合任一照片，同时缩放两张。"))
+                        .font(.footnote).foregroundStyle(KachaPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                Button { labelsVisible.toggle() } label: {
+                    Label(labelsVisible ? L("隐藏标注") : L("显示标注"), systemImage: labelsVisible ? "eye.slash" : "eye")
+                        .font(.footnote.weight(.medium)).frame(minHeight: 44)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .accessibilityIdentifier("linked.labels")
+            }.padding(.horizontal, 6)
         }.padding(.horizontal, 12).padding(.bottom, 12)
     }
 
     private func pane(_ item: PhotoItem, title: String) -> some View {
-        ZoomablePhotoStage(showsZoomControl: true, linkedZoom: zoom) {
-            PhotoImage(photo: item, fit: true).id(item.id)
+        ZoomablePhotoStage(aspect: item.printAspectRatio, showsZoomControl: labelsVisible, linkedZoom: zoom) {
+            PhotoImage(photo: item, fit: true, thumbnailSize: zoom.scale > 1.05 ? 2200 : 1400,
+                       printCorners: labelsVisible ? 14 : 0).id(item.id)
         }
-        .background(KachaPalette.elevated)
+        .background(KachaPalette.hairline.opacity(labelsVisible ? 0.42 : 0))
         .overlay(alignment: .topLeading) {
-            Text(suggestion?.id == item.id ? (suggestion?.signal == .face ? L("人脸拍摄质量较高") : L("细节较清晰")) : title)
-                .font(.caption.bold()).padding(8).background(.regularMaterial, in: Capsule()).padding(8)
-                .allowsHitTesting(false)
+            if labelsVisible {
+                let recommended = suggestion?.id == item.id
+                let flagged = selected?.contains(item.id) == true
+                Text(flagged ? L("已选待删") : recommended ? (suggestion?.signal == .face ? L("人脸拍摄质量较高") : L("细节较清晰")) : title)
+                    .font(.caption.bold()).padding(8)
+                    .foregroundStyle(flagged ? KachaPalette.danger : KachaPalette.ink)
+                    .background(.regularMaterial, in: Capsule()).padding(8)
+                    .allowsHitTesting(false)
+            }
         }
         .overlay(alignment: .bottomLeading) {
-            MediaFacts(photo: item).padding(6).background(.regularMaterial, in: Capsule()).padding(6)
-                .allowsHitTesting(false)
+            if labelsVisible && !typeSize.isAccessibilitySize {
+                MediaFacts(photo: item).padding(7).background(.regularMaterial, in: Capsule()).padding(8)
+                    .padding(.trailing, 51).allowsHitTesting(false)
+            }
         }
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: labelsVisible ? 16 : 0))
     }
 }
 

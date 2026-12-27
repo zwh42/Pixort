@@ -1,5 +1,6 @@
 import AVFoundation
 import Photos
+import PhotosUI
 import UIKit
 
 protocol PhotoMediaReading: Sendable {
@@ -12,6 +13,7 @@ protocol PhotoMediaReading: Sendable {
 protocol PhotoLibraryAccess: PhotoMediaReading {
     var authorization: PHAuthorizationStatus { get }
     func requestAccess() async -> PHAuthorizationStatus
+    @MainActor func presentLimitedPicker(from controller: UIViewController)
     func loadPhotos(onInitialLoad: (@MainActor @Sendable ([PhotoItem]) -> Void)?) async -> [PhotoItem]
     func accessibleIDs(_ ids: [String]) -> Set<String>
     func undeletableIDs(_ ids: [String]) -> Set<String>
@@ -25,4 +27,12 @@ protocol PhotoLibraryAccess: PhotoMediaReading {
     func delete(_ ids: [String]) async throws
 }
 
-extension PhotoLibraryService: PhotoLibraryAccess {}
+extension PhotoLibraryService: PhotoLibraryAccess {
+    @MainActor func presentLimitedPicker(from controller: UIViewController) {
+        guard authorization == .limited, controller.viewIfLoaded?.window != nil,
+              controller.presentedViewController == nil else { return }
+        // The existing library observer handles both additions and removals.
+        // The picker's completion handler returns only newly allowed IDs.
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: controller)
+    }
+}

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="ring" x1="17%" y1="3%" x2="76%" y2="93%">
+      <stop offset="0%" stop-color="#FAE8DC"/>
+      <stop offset="18%" stop-color="#E7D2C6"/>
+      <stop offset="51%" stop-color="#DDC1B8"/>
+      <stop offset="75%" stop-color="#EFD6CB"/>
+      <stop offset="92%" stop-color="#FFF4E6"/>
+      <stop offset="100%" stop-color="#E7D2C6"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="53%" y1="2%" x2="48%" y2="97%">
+      <stop offset="0%" stop-color="#E7D2C6"/>
+      <stop offset="66%" stop-color="#B59695"/>
+      <stop offset="99%" stop-color="#DDC1B8"/>
+    </linearGradient>
+    <linearGradient id="round" x1="18%" y1="0%" x2="78%" y2="86%">
+      <stop offset="0%" stop-color="#FFF4E6"/>
+      <stop offset="7%" stop-color="#FAE8DC"/>
+      <stop offset="32%" stop-color="#B59695"/>
+      <stop offset="55%" stop-color="#E7D2C6"/>
+      <stop offset="77%" stop-color="#DDC1B8"/>
+      <stop offset="93%" stop-color="#FFF4E6"/>
+      <stop offset="100%" stop-color="#B59695"/>
+    </linearGradient>
+  </defs>
+  <circle cx="697" cy="455" r="159" fill="url(#round)"/>
+  <circle cx="697" cy="455" r="156.3" fill="url(#edge)"/>
+  <circle cx="697" cy="455" r="152.8" fill="url(#ring)"/>
+</svg>

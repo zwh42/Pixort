@@ -26,10 +26,10 @@ struct DeferredSwipeView: View {
                 if let photo {
                     VStack(spacing: 14) {
                         SwipePhotoCard(
-                            photo: photo, next: nil, decision: decision, reduceMotion: reduceMotion,
+                            photo: photo, next: nil, decision: decision, reduceMotion: reduceMotion, canRemove: canDelete,
                             choose: choose, detail: { detail = photo }, commit: commit
                         ) { item in
-                            PhotoImage(photo: item, fit: true, tracksViewing: detail == nil)
+                            PhotoImage(photo: item, fit: true, tracksViewing: detail == nil, printCorners: 18)
                         }
                         Text(canDelete ? L("左滑待删，右滑保留，轻点查看详情") : L("系统暂不允许删除"))
                             .font(.footnote).foregroundStyle(KachaPalette.secondary)

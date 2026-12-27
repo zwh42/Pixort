@@ -12,16 +12,20 @@ struct ScopeView: View {
     @State private var targetCount: Int
     @State private var naming = false
     @State private var name = ""
-    // Captured when the sheet is requested. Reading the whole scope here on
-    // every evaluation re-enriched the library while the sheet was open.
-    @State private var taggingPhotos: [PhotoItem] = []
+    // The snapshot and presentation must arrive together. Capturing separate
+    // state in the sheet closure could present the previous (often empty) scope.
+    private struct TaggingSelection: Identifiable {
+        let id = UUID()
+        let photos: [PhotoItem]
+    }
+    @State private var tagging: TaggingSelection?
     @State private var starting = false
     @State private var preset: RoundPreset
     @State private var preview = AsyncDerivedState<ScopePreviewSelection, ScopePreviewSummary>()
     @State private var randomSeed = UInt64.random(in: .min ... .max)
     @State private var previousDates: (Date?, Date?) = (nil, nil)
 
-    private enum ScopeSheet: String, Identifiable { case dates, info, location, origins, tagging, people, practice; var id: String { rawValue } }
+    private enum ScopeSheet: String, Identifiable { case dates, info, location, origins, people, practice; var id: String { rawValue } }
 
     init(initialSession: OrganizeSession? = nil, onStart: @escaping () -> Void) {
         self.onStart = onStart
@@ -55,10 +59,18 @@ struct ScopeView: View {
         let summary = preview.output(matching: selection)
         List {
             Group {
+                if store.hasLimitedPhotoAccess {
+                    Section {
+                        LimitedPhotoSelectionButton {
+                            KachaPropertyRow(symbol: "hand.raised", title: L("仅限所选照片"),
+                                             value: store.loading ? L("读取中") : L("调整选择"))
+                        }.listRowInsets(rowInsets)
+                    }
+                }
                 savedSelections
-                filters(summary)
-                    .listRowInsets(rowInsets)
                 categories(summary)
+                    .listRowInsets(rowInsets)
+                filters(summary)
                     .listRowInsets(rowInsets)
                 presets
                 if !hasFilters && remaining == 0 && store.swipeReviewIDs.isEmpty {
@@ -86,7 +98,7 @@ struct ScopeView: View {
             .listRowSeparatorTint(KachaPalette.rule)
         }
         .kachaList()
-        .navigationTitle(L("高级功能")).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L("筛选与工具")).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -133,14 +145,14 @@ struct ScopeView: View {
             case .info: NavigationStack { PhotoInfoView(scope: $scope) }
             case .location: LocationScopeView(scope: $scope)
             case .origins: SourceFiltersView(scope: $scope)
-            case .tagging: SourceTaggingView(photos: taggingPhotos)
             }
         }
-        .confirmationDialog(L("开始新的整理？"), isPresented: $replacing, titleVisibility: .visible) {
+        .sheet(item: $tagging) { SourceTaggingView(photos: $0.photos) }
+        .alert(L("开始新的整理？"), isPresented: $replacing) {
             Button(L("开始新一组")) { begin() }
             Button(L("取消"), role: .cancel) {}
         } message: { Text(L("未看的照片仍留在相册中。之前的待删和稍后记录会单独保留。")) }
-        .confirmationDialog(L("切换照片来源"), isPresented: $switchingLibrary, titleVisibility: .visible) {
+        .alert(L("切换照片来源"), isPresented: $switchingLibrary) {
             Button(L("替换当前任务"), role: .destructive) { Task { await store.connectSystemLibrary() } }
             Button(L("取消"), role: .cancel) {}
         } message: { Text(L("当前这组演示照片将关闭。系统相册的待删和稍后记录会保留。")) }
@@ -170,7 +182,7 @@ struct ScopeView: View {
         let info = summary?.photoInfo ?? scope.photoInfoSummary(includingPlace: false)
         return Section {
             Button { sheet = .info } label: {
-                KachaPropertyRow(symbol: PhotoInfoField.pickerSymbol, title: L("照片信息"), value: info)
+                KachaPropertyRow(symbol: PhotoInfoField.pickerSymbol, title: L("组合筛选"), value: info)
             }.accessibilityIdentifier("scope.info")
             Button { sheet = .location } label: {
                 KachaPropertyRow(symbol: "mappin.and.ellipse", title: L("地点"), value: scope.place?.title)
@@ -184,9 +196,33 @@ struct ScopeView: View {
             Button { sheet = .dates } label: {
                 KachaPropertyRow(symbol: "calendar", title: L("时间"), value: dateLabel)
             }.accessibilityIdentifier("scope.dates")
+        } header: { KachaSectionTitle(title: L("选择整理范围")) }
+    }
+
+    @ViewBuilder private func categories(_ summary: ScopePreviewSummary?) -> some View {
+        Section {
+            if typeSize.isAccessibilitySize {
+                ForEach([PhotoCategory.all, .screenshots, .similar, .duplicates]) { category in
+                    categoryRow(category, summary: summary)
+                }
+            } else {
+                Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+                    GridRow {
+                        cover(.all, summary: summary)
+                        cover(.screenshots, summary: summary)
+                    }
+                    GridRow {
+                        cover(.similar, summary: summary)
+                        cover(.duplicates, summary: summary)
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 10, trailing: 0))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            }
         } header: {
             HStack {
-                KachaSectionTitle(title: L("选择整理范围"))
+                KachaSectionTitle(title: L("内容与类型"))
                 Spacer()
                 if hasFilters {
                     Button(L("清除所有筛选")) {
@@ -200,11 +236,7 @@ struct ScopeView: View {
                 }
             }
         }
-    }
-
-    private func categories(_ summary: ScopePreviewSummary?) -> some View {
         Section {
-            categoryRow(.all, summary: summary)
             DisclosureGroup {
                 ForEach(PhotoCategory.contentCategories) { category in categoryRow(category, summary: summary) }
                 if store.source == .system {
@@ -217,9 +249,6 @@ struct ScopeView: View {
                                  value: scope.category.isContent ? scope.category.title : nil, showsChevron: false)
                     .accessibilityIdentifier("scope.contentTypes")
             }
-            categoryRow(.screenshots, summary: summary)
-            categoryRow(.similar, summary: summary)
-            categoryRow(.duplicates, summary: summary)
             DisclosureGroup {
                 ForEach(PhotoCategory.mediaCategories) { category in
                     categoryRow(category, summary: summary)
@@ -230,16 +259,54 @@ struct ScopeView: View {
                                  showsChevron: false)
                     .accessibilityIdentifier("scope.types")
             }
-        } header: { KachaSectionTitle(title: L("内容与类型")) }
+        }
+    }
+
+    private func cover(_ category: PhotoCategory, summary: ScopePreviewSummary?) -> some View {
+        let isSelected = scope.category == category
+        let ids = summary?.covers[category] ?? []
+        let items = ids.filter { !store.isProtected($0) }.compactMap(store.photo)
+        let shape = RoundedRectangle(cornerRadius: 23, style: .continuous)
+        return Button {
+            KachaHaptics.selection()
+            scope.category = category
+        } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .top, spacing: 6) {
+                    CategoryPrints(items: items, symbol: categoryIcon(category))
+                        .frame(height: 52)
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(isSelected ? KachaPalette.accent : KachaPalette.rule)
+                        .font(.system(size: 20, weight: .medium))
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(store.scopeTitle(category))
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(KachaPalette.ink)
+                    ScopeCategoryCount(category: category, count: summary?.categoryCounts[category])
+                        .font(.footnote.monospacedDigit()).foregroundStyle(KachaPalette.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(isSelected ? KachaPalette.accentSoft : KachaPalette.glassRow, in: shape)
+            .overlay { shape.strokeBorder(isSelected ? KachaPalette.accent : KachaPalette.hairline, lineWidth: isSelected ? 1.5 : 0.5) }
+            .contentShape(shape)
+        }
+        .buttonStyle(KachaPressStyle())
+        .accessibilityIdentifier("category.\(category.rawValue)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var presets: some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(spacing: 8))
-                    : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
-                layout {
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 2)
+                LazyVGrid(columns: columns, spacing: 8) {
                     ForEach(RoundPreset.allCases) { option in
                         Button {
                             KachaHaptics.selection()
@@ -261,9 +328,39 @@ struct ScopeView: View {
                         Text(L("%@ 张", String(size))).tag(size)
                     }
                 }.pickerStyle(.segmented).accessibilityIdentifier("scope.batch")
+            } else {
+                Menu {
+                    Picker(L("浏览顺序"), selection: $scope.dateOrder) {
+                        Text(L("本机优先")).tag(PhotoDateOrder?.none)
+                        ForEach(PhotoDateOrder.allCases, id: \.self) { order in
+                            Text(order.title).tag(PhotoDateOrder?.some(order))
+                        }
+                    }
+                } label: {
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                        : AnyLayout(HStackLayout(spacing: 8))
+                    layout {
+                        Label(L("浏览顺序"), systemImage: "arrow.up.arrow.down")
+                            .foregroundStyle(KachaPalette.ink)
+                        if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                        HStack(spacing: 5) {
+                            Text(scope.dateOrder?.title ?? L("本机优先"))
+                            Image(systemName: "chevron.up.chevron.down").font(.caption)
+                        }
+                        .foregroundStyle(KachaPalette.accent)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .listRowInsets(rowInsets)
+                .accessibilityLabel(L("浏览顺序"))
+                .accessibilityValue(scope.dateOrder?.title ?? L("本机优先"))
+                .accessibilityIdentifier("scope.order")
             }
             Button {
-                name = preset == .custom ? scope.category.title : "\(scope.category.title) \(preset.title)"
+                name = preset == .custom ? store.scopeTitle(scope.category) : "\(store.scopeTitle(scope.category)) \(preset.title)"
+                if preset != .randomTwenty, let order = scope.dateOrder { name += " · " + order.title }
                 naming = true
             } label: {
                 Label(L("固定到首页"), systemImage: "pin")
@@ -276,8 +373,10 @@ struct ScopeView: View {
                 }
             }
         } header: { KachaSectionTitle(title: L("本次范围")) } footer: {
-            if preset != .custom {
+            if preset == .randomTwenty {
                 Text(L("跳过已处理项目，成组照片可能超出目标张数。只整理筛选范围内的照片。"))
+            } else if preset != .custom {
+                Text(L("跳过已有决定的照片。同组中保留的照片仍可用来对比。"))
             }
         }
     }
@@ -324,11 +423,13 @@ struct ScopeView: View {
                 Label(L("用样片练习"), systemImage: "hand.draw")
             }.accessibilityIdentifier("scope.practice")
             NavigationLink(value: AppRoute.protectedPhotos) {
-                Label(L("受保护照片"), systemImage: "heart.fill")
-                Spacer()
-                Text(String(store.protection.ids(for: store.source).count)).foregroundStyle(KachaPalette.secondary)
+                HStack {
+                    Label(L("受保护照片"), systemImage: "shield")
+                    Spacer()
+                    Text(String(store.protection.ids(for: store.source).count)).foregroundStyle(KachaPalette.secondary)
+                }
             }.accessibilityIdentifier("home.protected")
-            Button { taggingPhotos = store.items(in: scope); sheet = .tagging } label: {
+            Button { tagging = TaggingSelection(photos: store.items(in: scope)) } label: {
                 Label(L("批量标记来源"), systemImage: "tag")
             }.disabled((summary?.photoCount ?? 0) == 0).accessibilityIdentifier("scope.tagging")
         } header: { KachaSectionTitle(title: L("我的整理记录")) }
@@ -346,7 +447,9 @@ struct ScopeView: View {
                     .font(.subheadline.weight(.semibold)).monospacedDigit()
                     .contentTransition(.numericText()).accessibilityIdentifier("scope.photoCount")
                 if count == 0 {
-                    Text(L("没有可滑动的照片，请调整筛选条件。"))
+                    Text(store.hasLimitedPhotoAccess && store.photos.isEmpty
+                         ? L("点「调整选择」，选几张照片开始。")
+                         : L("没有可滑动的照片，请调整筛选条件。"))
                         .font(.caption).foregroundStyle(KachaPalette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -357,11 +460,11 @@ struct ScopeView: View {
                 else if remaining > 0 || !store.swipeReviewIDs.isEmpty { replacing = true }
                 else { begin() }
             } label: {
-                Text(resume ? L("继续滑动") : L("开始清理"))
+                Text(resume ? L("继续滑动") : L("开始整理"))
                     .frame(maxWidth: large ? .infinity : nil)
             }
             .buttonStyle(KachaButtonStyle(emphasis: .primary)).layoutPriority(1)
-            .disabled((count ?? 0) == 0)
+            .disabled((count ?? 0) == 0 || (store.hasLimitedPhotoAccess && store.loading))
             .accessibilityIdentifier("scope.start")
         }
         .padding(.horizontal, 18).padding(.vertical, 10)
@@ -383,7 +486,7 @@ struct ScopeView: View {
                 KachaRowIcon(symbol: categoryIcon(category))
                 (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                  : AnyLayout(HStackLayout(spacing: 10))) {
-                    Text(category.title)
+                    Text(store.scopeTitle(category))
                         .font(.body)
                         .foregroundStyle(KachaPalette.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -469,5 +572,37 @@ private struct ScopePresetLabel: View {
         .frame(maxWidth: .infinity, minHeight: 44)
         .background(selected ? KachaPalette.accentSoft : Color.clear, in: .rect(cornerRadius: 12))
         .contentShape(Rectangle())
+    }
+}
+
+/// A photo from the active scope is always more informative than a stock
+/// thumbnail. When no matches exist fall back to the category's own symbol.
+private struct CategoryPrints: View {
+    let items: [PhotoItem]
+    let symbol: String
+
+    var body: some View {
+        if items.isEmpty {
+            Image(systemName: symbol)
+                .font(.title2.weight(.medium))
+                .foregroundStyle(KachaPalette.tertiary)
+                .frame(width: 54, height: 48)
+                .background(KachaPalette.surface, in: .rect(cornerRadius: 11))
+        } else {
+            ZStack(alignment: .leading) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, photo in
+                    PhotoImage(photo: photo, thumbnailSize: 200)
+                        .frame(width: 51, height: 46)
+                        .clipShape(.rect(cornerRadius: 7))
+                        .padding(2)
+                        .background(.white, in: .rect(cornerRadius: 9))
+                        .shadow(color: .black.opacity(0.14), radius: 2, y: 1)
+                        .rotationEffect(.degrees(Double(index) * 6 - 4))
+                        .offset(x: CGFloat(index * 17), y: CGFloat(index))
+                        .zIndex(-Double(index))
+                }
+            }
+            .frame(width: CGFloat(items.count - 1) * 17 + 55, alignment: .leading)
+        }
     }
 }

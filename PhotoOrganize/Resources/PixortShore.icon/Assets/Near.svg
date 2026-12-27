@@ -1,0 +1,10 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="Near" x1="52%" y1="0%" x2="100%" y2="118%">
+      <stop offset="0%" stop-color="#9DBFBC"/>
+      <stop offset="56%" stop-color="#648489"/>
+      <stop offset="100%" stop-color="#DCEBE5"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#Near)" transform="rotate(6 512 512)"><path transform="translate(-9 -5)" d="M238 690 C316 644 444 680 570 594 C685 515 754 399 879 400 V732 C879 793.303 829.303 843 768 843 H349 C287.697 843 238 793.303 238 732 Z"/></g>
+</svg>

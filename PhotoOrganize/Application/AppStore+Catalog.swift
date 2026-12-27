@@ -63,6 +63,10 @@ extension AppStore {
         return nil
     }
 
+    func scopeTitle(_ category: PhotoCategory) -> String {
+        category == .all && hasLimitedPhotoAccess ? L("已授权照片") : category.title
+    }
+
     func countLabel(for category: PhotoCategory, scope: PhotoScope) -> String {
         var filter = scope
         filter.category = category

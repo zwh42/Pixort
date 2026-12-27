@@ -4,6 +4,15 @@ import Observation
 @testable import PhotoOrganize
 
 final class SmallRoundTests: XCTestCase {
+    func testEntireGroupWarningUsesTheActualSubmissionOnly() {
+        let a = PhotoGroup(id: "a", kind: .duplicate, memberIDs: ["1", "2"], suggestedKeepID: "2", reason: "")
+        let b = PhotoGroup(id: "b", kind: .similar, memberIDs: ["3", "4"], suggestedKeepID: "3", reason: "")
+        let groups = ["1": a, "2": a, "3": b, "4": b]
+        XCTAssertEqual(ReviewSelection.entireGroups(in: groups, submitting: ["1", "2", "3", "4"]), ["a", "b"])
+        XCTAssertEqual(ReviewSelection.entireGroups(in: groups, submitting: ["3", "4", "1", "other"]), ["b"])
+        XCTAssertTrue(ReviewSelection.entireGroups(in: groups, submitting: ["1", "3"]).isEmpty)
+    }
+
     private var calendar: Calendar {
         var value = Calendar(identifier: .gregorian)
         value.timeZone = TimeZone(identifier: "America/Los_Angeles")!
@@ -17,6 +26,51 @@ final class SmallRoundTests: XCTestCase {
     }
     private func group(_ id: String, _ ids: [String], kind: PhotoGroupKind = .similar) -> PhotoGroup {
         PhotoGroup(id: id, kind: kind, memberIDs: ids, suggestedKeepID: ids[0], reason: "")
+    }
+
+    func testPhotoDateShortcutsUseCompleteCalendarDays() throws {
+        func day(_ year: Int, _ month: Int, _ day: Int) -> Date { calendar.startOfDay(for: date(year, month, day)) }
+        let dst = date(2026, 3, 10)
+        let week = try XCTUnwrap(PhotoDateShortcut.lastWeek.dates(at: dst, calendar: calendar))
+        XCTAssertEqual(week, day(2026, 3, 4)...day(2026, 3, 10))
+        let bounds = PhotoScope.DateBounds(startDate: week.lowerBound, endDate: week.upperBound, calendar: calendar)
+        XCTAssertTrue(bounds.contains(day(2026, 3, 11).addingTimeInterval(-1)))
+        XCTAssertFalse(bounds.contains(day(2026, 3, 11)))
+        XCTAssertFalse(bounds.contains(nil))
+        XCTAssertEqual(PhotoDateShortcut.lastThirtyDays.dates(at: date(2026, 11, 3), calendar: calendar),
+                       day(2026, 10, 5)...day(2026, 11, 3))
+        XCTAssertEqual(PhotoDateShortcut.lastMonth.dates(at: date(2024, 3, 31), calendar: calendar),
+                       day(2024, 2, 1)...day(2024, 2, 29))
+        XCTAssertEqual(PhotoDateShortcut.thisMonth.dates(at: date(2026, 12, 15), calendar: calendar),
+                       day(2026, 12, 1)...day(2026, 12, 31))
+        XCTAssertEqual(PhotoDateShortcut.lastYear.dates(at: date(2025, 1, 1), calendar: calendar),
+                       day(2024, 1, 1)...day(2024, 12, 31))
+        XCTAssertEqual(PhotoDateShortcut.thisYear.dates(at: date(2024, 2, 29), calendar: calendar),
+                       day(2024, 1, 1)...day(2024, 12, 31))
+    }
+
+    func testScopeCoverUsesFilteredVisiblePhotosOnly() throws {
+        var photos = photos(18)
+        photos[0].createdAt = date(2021, 1, 3)
+        for index in 0...5 { photos[index].isScreenshot = true }
+        let groups = [group("single", ["p0", "p1", "p2"], kind: .duplicate),
+                      group("match", ["p0", "p1", "p4", "p5", "p6", "p7"])]
+        let input = ScopePreviewInput(photos: photos, groups: groups, source: .demo,
+            protection: PhotoProtection(records: [ProtectedPhoto(source: .demo, photo: photos[1])]),
+            origins: PhotoOriginIndex(), places: PhotoPlaceIndex(), contentIndex: PhotoContentIndex(),
+            localOriginals: [:], history: OrganizeHistory(), pendingReviews: [])
+        let scope = PhotoScope(startDate: date(2026, 1, 1))
+        let summary = try XCTUnwrap(input.summarize(scope: scope, preset: .custom, seed: 1, calendar: calendar))
+        XCTAssertEqual(summary.covers[.screenshots], ["p2", "p3"])
+        XCTAssertEqual(summary.covers[.similar], ["p4", "p5", "p6"])
+        XCTAssertEqual(summary.covers[.all]?.count, 3)
+        XCTAssertEqual(summary.categoryCounts[.similar], 1)
+        XCTAssertNil(summary.covers[.duplicates])
+        XCTAssertEqual(summary.categoryCounts[.duplicates], 0)
+        XCTAssertTrue(Set(summary.covers.values.flatMap { $0 }).isDisjoint(with: ["p0", "p1"]))
+        let empty = try XCTUnwrap(input.summarize(scope: PhotoScope(startDate: date(2028, 1, 1)),
+                                                   preset: .custom, seed: 1, calendar: calendar))
+        XCTAssertTrue(empty.covers.isEmpty)
     }
 
     func testDayContextHonorsCalendarProtectionAndScopeWithoutExpandingGroups() throws {
@@ -117,6 +171,29 @@ final class SmallRoundTests: XCTestCase {
                                        handled: [], seed: 9)
         XCTAssertEqual(random.newCount, 20)
         XCTAssertTrue(Set(random.photoIDs).isSubset(of: Set(items.suffix(25).map(\.id))))
+    }
+
+    func testExplicitDateOrderIsStableAndPersistsWithoutChangingRandomSampling() throws {
+        let older = Date(timeIntervalSince1970: 5)
+        let recent = Date(timeIntervalSince1970: 8)
+        var items = [PhotoItem(id: "a"), PhotoItem(id: "b", createdAt: recent),
+                     PhotoItem(id: "c", createdAt: older), PhotoItem(id: "d", createdAt: older),
+                     PhotoItem(id: "e")]
+        items[1].isOriginalAvailableLocally = true
+        func plan(_ order: PhotoDateOrder?, preset: RoundPreset = .custom, handled: Set<String> = []) -> RoundPlan {
+            RoundPlanner.plan(photos: items, groups: [], scope: PhotoScope(dateOrder: order),
+                              preset: preset, handled: handled, seed: 304)
+        }
+        XCTAssertEqual(plan(nil).photoIDs, ["b", "a", "c", "d", "e"])
+        XCTAssertEqual(plan(.oldestFirst).photoIDs, ["c", "d", "b", "a", "e"])
+        XCTAssertEqual(plan(.newestFirst).photoIDs, ["b", "c", "d", "a", "e"])
+        XCTAssertEqual(plan(.oldestFirst, preset: .unreviewed, handled: ["c"]).photoIDs, ["d", "b", "a", "e"])
+        XCTAssertEqual(plan(.oldestFirst, preset: .randomTwenty).photoIDs, plan(nil, preset: .randomTwenty).photoIDs)
+        let saved = SavedRound(source: .demo, title: "test", scope: PhotoScope(dateOrder: .oldestFirst), preset: .custom)
+        let roundTrip = try JSONDecoder().decode(SavedRound.self, from: JSONEncoder().encode(saved))
+        XCTAssertEqual(roundTrip.scope.dateOrder, .oldestFirst)
+        let legacy = try JSONDecoder().decode(PhotoScope.self, from: Data(#"{"category":"all"}"#.utf8))
+        XCTAssertNil(legacy.dateOrder)
     }
 
     func testLocalPriorityKeepsCloudGroupMembersAsComparisonContext() {
@@ -250,8 +327,52 @@ final class SmallRoundTests: XCTestCase {
         XCTAssertEqual(month.later, 1)
         XCTAssertEqual(month.deleted, 1)
         XCTAssertEqual(month.unreviewed, 1)
+        XCTAssertEqual(month.coverID, items[0].id)
         XCTAssertEqual(months.last?.total, 1)
         XCTAssertNil(months.last?.start)
+    }
+
+    func testOnlyUnreviewedHonorsAFixedMonthAndReusesComparisonContext() throws {
+        var items = photos(7)
+        items[0].createdAt = date(2026, 10, 30)
+        items[6].createdAt = date(2026, 12, 1)
+        var history = OrganizeHistory()
+        history.set(.keep, photo: items[1], source: .demo)
+        history.set(.keep, photo: items[2], source: .demo)
+        history.set(.later, photo: items[3], source: .demo)
+        let pending = PendingReview(source: .demo, photo: items[3], intent: .later, reason: .needsPreview)
+        let input = ScopePreviewInput(photos: items, groups: [group("street", ["p0", "p2", "p4"])],
+            source: .demo, protection: PhotoProtection(), origins: PhotoOriginIndex(), places: PhotoPlaceIndex(),
+            contentIndex: PhotoContentIndex(), localOriginals: [:], history: history, pendingReviews: [pending])
+        let scope = RoundPlanner.monthScope(PhotoScope(), now: date(), calendar: calendar)
+        let request = SavedRound(source: .demo, title: "", scope: scope, preset: .unreviewed)
+        let laterMonth = date(2027, 1, 25)
+        let plan = try XCTUnwrap(input.makeRound(request, seed: 0, now: laterMonth, calendar: calendar))
+        XCTAssertEqual(plan.photoIDs, ["p2", "p4", "p5"])
+        XCTAssertEqual(plan.newCount, 2)
+        XCTAssertEqual(plan.groups.first?.memberIDs, ["p2", "p4"])
+        let summary = try XCTUnwrap(input.summarize(scope: scope, preset: .unreviewed, seed: 0,
+                                                  now: laterMonth, calendar: calendar))
+        XCTAssertEqual(summary.swipeCount, 2)
+        let initial = RoundPlanner.initialDecisions(for: plan.photoIDs, category: .all, preset: .unreviewed,
+                                                   history: history, source: .demo, pendingReviews: [pending])
+        XCTAssertEqual(initial, ["p2": .keep])
+        let saved = try JSONDecoder().decode(SavedRound.self, from: JSONEncoder().encode(request))
+        XCTAssertEqual(request, saved)
+    }
+
+    func testMonthCoversExcludeProtectedRemovedAndDeferredItems() {
+        let items = photos(5)
+        var history = OrganizeHistory()
+        history.set(.later, photo: items[0], source: .demo)
+        history.set(.pendingDeletion, photo: items[1], source: .demo)
+        history.set(.deleted, photo: items[2], source: .demo)
+        let protection = PhotoProtection(records: [ProtectedPhoto(source: .demo, photo: items[3])])
+        let metrics = HomeMetricsSnapshot.compute(photos: items, groups: [], source: .demo,
+                                                  protection: protection, history: history, pendingReviews: [])
+        XCTAssertEqual(metrics.months.first?.coverID, "p4")
+        history.set(.later, photo: items[4], source: .demo)
+        XCTAssertNil(history.months(photos: Array(items.suffix(1)), source: .demo, calendar: calendar).first?.coverID)
     }
 
     func testAllKeepCompletesRoundButLaterIsStillUnresolved() {
@@ -521,7 +642,10 @@ final class SmallRoundStoreTests: XCTestCase {
             restored.decideFromHome(.keep, photoID: try XCTUnwrap(ids.last), source: .demo, sessionID: sessionID)
             XCTAssertTrue(restored.finishSwipeRun())
             XCTAssertNil(restored.session)
+            XCTAssertEqual(restored.finishedKeeps, ids)
             XCTAssertEqual(restored.homeSwipeIDs().first, outside.id)
+            XCTAssertTrue(restored.finishSwipeRun())
+            XCTAssertEqual(restored.finishedKeeps, [], "A new empty round must not show earlier highlights")
         }
     }
 

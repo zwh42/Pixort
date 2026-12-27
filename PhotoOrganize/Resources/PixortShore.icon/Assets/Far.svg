@@ -1,0 +1,10 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="Far" x1="12%" y1="0%" x2="28%" y2="70%">
+      <stop offset="0%" stop-color="#9DBFBC"/>
+      <stop offset="41%" stop-color="#E4EEEA"/>
+      <stop offset="100%" stop-color="#DCEBE5"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#Far)" transform="rotate(6 512 512)"><path transform="translate(-9 -5)" d="M238 535 C351 473 476 660 636 589 L879 548 V732 C879 793.303 829.303 843 768 843 H349 C287.697 843 238 793.303 238 732 Z"/></g>
+</svg>

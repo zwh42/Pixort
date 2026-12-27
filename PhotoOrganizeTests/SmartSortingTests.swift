@@ -381,10 +381,14 @@ extension SmartDeviceTests {
         store.decide(.delete, ids: [id])
         store.decide(.keep, ids: [kept])
         let original = store.session?.decisions
+        let initialRevision = store.reviewGroupRevision
         let found = await store.reviewGroups(for: [id])
         XCTAssertTrue(found[id]?.memberIDs.contains(kept) == true)
+        store.scopeRevision &+= 1
+        XCTAssertEqual(store.reviewGroupRevision, initialRevision, "A filter metadata refresh should leave comparisons in place")
         XCTAssertEqual(original, store.session?.decisions)
         XCTAssertTrue(store.protect(try XCTUnwrap(store.photo(kept))))
+        XCTAssertNotEqual(store.reviewGroupRevision, initialRevision, "Protection must invalidate old full-group warnings")
         let revised = await store.reviewGroups(for: [id])
         XCTAssertFalse(revised[id]?.memberIDs.contains(kept) == true)
     }

@@ -58,10 +58,13 @@ extension AppStore {
             } catch {
                 let cancelled = (error as? PhotoLibraryServiceError)?.isCancellation == true
                 pendingQueue.setReason(cancelled ? .cancelled : .failed, source: targetSource, ids: ids)
-                session?.lastResult = "处理未完成，选择已保存"
+                // Returning from Photos is the user's choice. The review list
+                // reports it inline. Keep blocking alerts for actionable failures.
+                let result = cancelled ? error.localizedDescription : "处理未完成，选择已保存"
+                session?.lastResult = result
                 session?.lastDeletionSummary = nil
-                reviewResult = .message("处理未完成，选择已保存")
-                message = error.localizedDescription
+                reviewResult = .message(result)
+                if !cancelled { message = error.localizedDescription }
                 confirmed = false
             }
         }

@@ -23,6 +23,7 @@ struct PhotoOrganizeApp: App {
 
     @State private var store: AppStore?
     @State private var support = SupportInformation()
+    @State private var icons = AppIconSelection()
 
     private var appearance: AppAppearance {
         AppAppearance(rawValue: appearanceRaw) ?? .system
@@ -35,6 +36,7 @@ struct PhotoOrganizeApp: App {
                     HomeView()
                         .environment(store)
                         .environment(support)
+                        .environment(icons)
                         .environment(\.locale, AppLanguage.shared.locale)
                         .preferredColorScheme(appearance.colorScheme)
                         .tint(KachaPalette.accent)
@@ -72,6 +74,7 @@ struct PhotoOrganizeApp: App {
                     store?.applicationDidEnterBackground()
                     if store?.automaticAnalysisEnabled == true { BackgroundAnalysisScheduler.shared.schedule() }
                 } else if phase == .active {
+                    icons.refresh()
                     store?.applicationDidBecomeActive()
                 }
             }

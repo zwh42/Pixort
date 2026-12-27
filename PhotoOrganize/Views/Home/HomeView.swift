@@ -6,6 +6,7 @@ enum AppRoute: Hashable { case tools, finishReview, pendingReview, protectedPhot
 struct HomeView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var path: [AppRoute] = []
     @State private var swipeFinished = false
     @State private var deferredRecovery = false
@@ -15,17 +16,18 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if store.source == .system && (store.permission == .denied || store.permission == .restricted
-                    || (store.hasLoadedSystemLibrary && store.photos.isEmpty)) {
-                    libraryAccessNotice.padding(20)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                advancedButton { path.append(.tools) }
+                if let access = entryAccess {
+                    WelcomeView(access: access) {
+                        if access == .new {
+                            Task {
+                                await store.start(requestingAccess: true)
+                                offerRecovery(atEntry: true)
                             }
-                        }
+                        } else { openSettings() }
+                    } tools: { path.append(.tools) }
                 } else {
                     SwipeLandingView(isVisible: path.isEmpty, finished: $swipeFinished,
-                                     openTools: { path.append(.tools) }, finish: finishSelection)
+                                     openTools: { path.append(.tools) }, navigate: { path.append($0) }, finish: finishSelection)
                         .toolbar(.hidden, for: .navigationBar)
                 }
             }
@@ -62,6 +64,7 @@ struct HomeView: View {
             recoverySheet
         }
         .onChange(of: path) { _, newPath in
+            if newPath.last == .pendingReview { deferredRecovery = false }
             if newPath == [.tools], deferredRecovery {
                 deferredRecovery = false
                 showRecovery = !store.pendingReviews.isEmpty
@@ -97,73 +100,76 @@ struct HomeView: View {
         path.removeAll()
     }
 
-    @ViewBuilder private var libraryAccessNotice: some View {
-        if store.source == .system {
-            if store.permission == .denied || store.permission == .restricted {
-                permissionCard
-            } else if store.hasLoadedSystemLibrary && store.photos.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    KachaIconBadge(symbol: "photo.stack", tone: .warm, size: 56)
-                    Text(L("我的相册")).font(.title.weight(.medium))
-                    Text(L("当前没有可访问的照片，可在设置中调整照片权限。"))
-                        .font(.subheadline).foregroundStyle(KachaPalette.secondary)
-                        .accessibilityIdentifier("home.emptyLibrary")
-                    Button(L("管理照片访问权限")) { openSettings() }.buttonStyle(KachaButtonStyle(emphasis: .primary))
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .kachaCard(cornerRadius: 28)
-            }
+    private var entryAccess: WelcomeView.Access? {
+        guard store.source == .system else { return nil }
+        switch store.permission {
+        case .notDetermined: return .new
+        case .denied: return .denied
+        case .restricted: return .restricted
+        default: return store.hasLoadedSystemLibrary && store.photos.isEmpty ? .empty : nil
         }
-    }
-
-    private var permissionCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            KachaIconBadge(symbol: "photo.badge.exclamationmark", tone: .warm, size: 56)
-            Text(L("允许访问照片，开始整理")).font(.title2.weight(.semibold))
-            Text(L("请在系统设置中允许访问全部或部分照片。照片留在本机，删除前由你确认。"))
-                .font(.subheadline).foregroundStyle(KachaPalette.secondary)
-            Button(L("打开系统设置")) { openSettings() }
-                .buttonStyle(KachaButtonStyle(emphasis: .primary))
-                .accessibilityIdentifier("home.permissionSettings")
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .kachaCard(cornerRadius: 28)
     }
 
     private var recoverySheet: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(L("上次还有 %@ 项待复核。部分照片当时未看清，或处理尚未完成。请确认后再决定，不会自动删除。", String(describing: store.pendingReviews.count)))
-                    .font(.subheadline)
-                    .foregroundStyle(KachaPalette.secondary)
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))], spacing: 8) {
-                        ForEach(store.pendingReviews) { record in
-                            VStack(spacing: 4) {
-                                if let photo = store.photo(record.photo.id) {
-                                    // An 80 pt cell: the full swipe preview is seven times larger than needed.
-                                    PhotoImage(photo: photo, thumbnailSize: 280).frame(height: 80).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                } else {
-                                    Image(systemName: "photo").frame(maxWidth: .infinity, minHeight: 80)
-                                        .background(KachaPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                        .accessibilityLabel(L("照片暂时无法加载，选择仍已保存"))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(L("待复核 %@ 项", String(store.pendingReviews.count)))
+                            .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Text(L("打开清单不会删除照片。你可以重新勾选，也可以移出待删。"))
+                            .font(.subheadline).foregroundStyle(KachaPalette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if store.pendingReviews.count <= 2 || typeSize.isAccessibilitySize {
+                        LazyVStack(spacing: 10) {
+                            ForEach(store.pendingReviews) { record in
+                                let layout = typeSize.isAccessibilitySize
+                                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                                    : AnyLayout(HStackLayout(spacing: 14))
+                                layout {
+                                    recoveryPreview(record).frame(width: 80)
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(record.reason.title)
+                                            .font(.subheadline.weight(.medium))
+                                        if let date = record.photo.createdAt {
+                                            Text(LDate(date, time: true))
+                                                .font(.footnote).foregroundStyle(KachaPalette.secondary)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                Text(record.reason.title).font(.caption2).foregroundStyle(KachaPalette.secondary).lineLimit(1)
+                                .padding(10).kachaCard()
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 10)], spacing: 14) {
+                            ForEach(store.pendingReviews) { record in
+                                VStack(spacing: 6) {
+                                    recoveryPreview(record)
+                                    Text(record.reason.title).font(.caption)
+                                        .foregroundStyle(KachaPalette.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }.accessibilityElement(children: .combine)
                             }
                         }
                     }
                 }
-                Button(L("查看并处理")) {
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20).padding(.vertical, 14)
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button {
                     openRecoveredReview = true
                     showRecovery = false
+                } label: {
+                    Text(L("查看清单")).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(KachaButtonStyle(emphasis: .primary))
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 20).padding(.vertical, 10).kachaDock()
                 .accessibilityIdentifier("recovery.review")
             }
-            .padding(20)
             .background(KachaAmbientBackdrop())
             .navigationTitle(L("继续上次整理")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -172,11 +178,23 @@ struct HomeView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+    }
+
+    @ViewBuilder private func recoveryPreview(_ record: PendingReview) -> some View {
+        if let photo = store.photo(record.photo.id) {
+            PhotoImage(photo: photo, thumbnailSize: 280)
+                .frame(height: 80).clipShape(.rect(cornerRadius: 11))
+        } else {
+            Image(systemName: "photo")
+                .frame(maxWidth: .infinity, minHeight: 80)
+                .background(KachaPalette.surface, in: .rect(cornerRadius: 11))
+                .accessibilityLabel(L("照片暂时无法加载，选择仍已保存"))
+        }
     }
 
     private func offerRecovery(atEntry: Bool) {
-        guard !showRecovery, !store.loading, !store.deleting else { return }
+        guard entryAccess == nil, !showRecovery, !store.loading, !store.deleting else { return }
         guard (path.isEmpty || path == [.tools]), store.shouldShowRecovery(atEntry: atEntry) else { return }
         if path == [.tools] { showRecovery = true }
         else { deferredRecovery = true }
@@ -189,7 +207,7 @@ struct HomeView: View {
 
 func advancedButton(_ action: @escaping () -> Void) -> some View {
     Button(action: action) {
-        Label(L("高级功能"), systemImage: "slider.horizontal.3")
+        Label(L("筛选与工具"), systemImage: "slider.horizontal.3")
             .labelStyle(.iconOnly)
             .font(.system(size: 18, weight: .medium))
             .frame(width: 44, height: 44)

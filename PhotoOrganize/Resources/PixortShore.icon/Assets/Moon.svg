@@ -1,0 +1,11 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="Moon" x1="0%" y1="0%" x2="92%" y2="92%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="30%" stop-color="#FEF6E5"/>
+      <stop offset="73%" stop-color="#FFFEF9"/>
+      <stop offset="100%" stop-color="#FFF9E8"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#Moon)" transform="rotate(6 512 512)"><circle cx="419" cy="412" r="79"/></g>
+</svg>

@@ -24,16 +24,32 @@ struct AlbumPickerView: View {
                     let filtered = search.isEmpty ? albums : albums.filter { $0.name.localizedCaseInsensitiveContains(search) }
                     let sections = store.albumShortcuts.sections(filtered, source: store.source)
                     List {
-                        Button { name = search; creating = true } label: {
-                            Label(L("新建并加入"), systemImage: "plus.rectangle.on.rectangle")
-                        }.accessibilityIdentifier("album.create")
-                        if onFiled != nil {
-                            Toggle(L("归档后保留并前进"), isOn: $advance).accessibilityIdentifier("album.advance")
+                        Group {
+                            Section {
+                                Button { name = search; creating = true } label: {
+                                    Label(L("新建并加入"), systemImage: "plus.rectangle.on.rectangle")
+                                        .font(.body.weight(.medium))
+                                        .frame(minHeight: 44)
+                                }.accessibilityIdentifier("album.create")
+                                if onFiled != nil {
+                                    Toggle(L("归档后保留并前进"), isOn: $advance)
+                                        .accessibilityIdentifier("album.advance")
+                                }
+                            }
+                            rows(sections.pins, title: L("置顶"))
+                            rows(sections.history, title: L("最近使用"))
+                            rows(sections.rest, title: L("相册"))
                         }
-                        rows(sections.pins, title: L("置顶"))
-                        rows(sections.history, title: L("最近使用"))
-                        rows(sections.rest, title: L("相册"))
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 12))
+                        .listRowBackground(KachaPalette.elevated)
+                        .listRowSeparatorTint(KachaPalette.rule)
                     }
+                    .listStyle(.insetGrouped)
+                    .listSectionSpacing(14)
+                    .contentMargins(.top, 12, for: .scrollContent)
+                    .contentMargins(.bottom, 46, for: .scrollContent)
+                    .scrollContentBackground(.hidden)
+                    .background(KachaPalette.canvas)
                     .disabled(store.filing)
                     .searchable(text: $search, prompt: L("搜索相册"))
                 } else { ProgressView() }
@@ -81,7 +97,8 @@ struct AlbumPickerView: View {
             }
         }
         .interactiveDismissDisabled(store.filing)
-        .presentationDetents(additionalIDs.isEmpty && !typeSize.isAccessibilitySize ? [.medium, .large] : [.large])
+        .presentationBackground(KachaPalette.canvas)
+        .presentationDetents(additionalIDs.isEmpty && !typeSize.isAccessibilitySize ? [.fraction(0.74), .large] : [.large])
     }
 
     private func receiptText(_ receipt: AlbumReceipt) -> String {
@@ -134,7 +151,7 @@ struct AlbumPickerView: View {
                                     }
                                 } icon: { Image(systemName: member ? "checkmark.circle.fill" : "rectangle.stack") }
                                 Spacer()
-                            }.contentShape(Rectangle())
+                            }.frame(minHeight: 44).contentShape(Rectangle())
                         }
                         .disabled(member)
                         .accessibilityIdentifier("album.add.\(album.id)")
@@ -176,14 +193,14 @@ struct FilingTray: View {
                             } catch { failed = true }
                         }
                     }.accessibilityIdentifier("tray.undo")
-                } else { Text(L("加入相册")).fontWeight(.semibold) }
+                } else { Text(L("快捷归档")).fontWeight(.semibold) }
                 Spacer(minLength: 2)
                 if store.filing { ProgressView().controlSize(.small) }
                 Menu {
                     Toggle(L("归档后保留并前进"), isOn: $advance)
                     Button(L("收起相册栏"), action: close)
                 } label: {
-                    Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Circle())
                 }.accessibilityLabel(L("归档选项"))
             }.font(.subheadline)
             if let photo {
@@ -197,7 +214,7 @@ struct FilingTray: View {
                                     .background(KachaPalette.elevated, in: Capsule())
                             }.disabled(member).accessibilityIdentifier("tray.add.\(album.id)")
                         }
-                        Button(action: more) { Label(L("更多相册"), systemImage: "plus").frame(minHeight: 44) }
+                        Button(action: more) { Label(L("更多相册"), systemImage: "rectangle.stack.badge.plus").frame(minHeight: 44) }
                             .accessibilityIdentifier("tray.more")
                     }.font(.subheadline.weight(.medium))
                 }.scrollIndicators(.hidden)

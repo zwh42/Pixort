@@ -18,30 +18,67 @@ enum KachaPalette {
         })
     }
 
-    static let canvas = dynamic(light: 0xF1F4F6, dark: 0x11171C)
-    static let ice = dynamic(light: 0xD7EAF3, dark: 0x263A46)
-    static let pearl = dynamic(light: 0xF3F2E9, dark: 0x292E30)
-    static let elevated = dynamic(light: 0xFCFDFD, dark: 0x292F35)
-    static let glassRow = dynamic(light: 0xFFFFFF, lightAlpha: 0.72, dark: 0x242C33, darkAlpha: 0.87)
-    static let surface = dynamic(light: 0xE4EAEB, dark: 0x343D44)
-    static let ink = dynamic(light: 0x131A20, dark: 0xF6F8FA)
-    static let secondary = dynamic(light: 0x43515B, dark: 0xC5D0D7)
-    static let tertiary = dynamic(light: 0x596770, dark: 0xA9B5BD)
-    static let rule = dynamic(light: 0x354954, lightAlpha: 0.15, dark: 0xDFEDF4, darkAlpha: 0.15)
-    static let hairline = dynamic(light: 0x344853, lightAlpha: 0.12, dark: 0xDBEAF4, darkAlpha: 0.18)
-    static let shadow = dynamic(light: 0x394858, lightAlpha: 0.12, dark: 0x000509, darkAlpha: 0.26)
+    // Warm photographic paper. Use deep teal for actions, amber for review,
+    // and red only for pending removal and destructive confirmations.
+    static let canvas = dynamic(light: 0xF5F6F3, dark: 0x101515)
+    static let ice = dynamic(light: 0xD2EAE4, dark: 0x233E3D)
+    static let pearl = dynamic(light: 0xF9EDDE, dark: 0x3D3228)
+    static let elevated = dynamic(light: 0xFFFFFF, dark: 0x222929)
+    static let glassRow = dynamic(light: 0xFFFFFF, lightAlpha: 0.90, dark: 0x222929, darkAlpha: 0.96)
+    static let surface = dynamic(light: 0xE8EAE5, dark: 0x303B39)
+    static let ink = dynamic(light: 0x1C2D30, dark: 0xF4F6F1)
+    static let secondary = dynamic(light: 0x495D5C, dark: 0xC2D0CD)
+    static let tertiary = dynamic(light: 0x586B69, dark: 0xA6B6B3)
+    static let rule = dynamic(light: 0x244744, lightAlpha: 0.13, dark: 0xEDF9F4, darkAlpha: 0.14)
+    static let hairline = dynamic(light: 0x2E4743, lightAlpha: 0.10, dark: 0xE0F4EF, darkAlpha: 0.15)
+    static let shadow = dynamic(light: 0x263D39, lightAlpha: 0.13, dark: 0x000504, darkAlpha: 0.36)
 
-    static let accent = dynamic(light: 0x203C4B, dark: 0xC0E1F4)
-    static let actionFill = dynamic(light: 0x19242B, dark: 0xD7EBF5)
-    static let onAccent = dynamic(light: 0xFFFFFF, dark: 0x10232E)
-    static let accentSoft = dynamic(light: 0xC9E4F0, dark: 0x334B59)
-    static let indigo = dynamic(light: 0x295A72, dark: 0xAACFE6)
-    static let indigoSoft = dynamic(light: 0xD6E8F0, dark: 0x31444F)
-    static let warm = dynamic(light: 0x774809, dark: 0xF5CB79)
-    static let warmSoft = dynamic(light: 0xFFDB8E, dark: 0x4E3D24)
-    static let danger = dynamic(light: 0xA12D37, dark: 0xFFABB1)
-    static let dangerFill = dynamic(light: 0xA72736, dark: 0xA43040)
-    static let dangerSoft = dynamic(light: 0xF9E2DF, dark: 0x503337)
+    static let accent = dynamic(light: 0x315E60, dark: 0xAFD6D3)
+    static let actionFill = dynamic(light: 0x31585B, dark: 0xBDDCD8)
+    static let onAccent = dynamic(light: 0xFFFFFF, dark: 0x062E2B)
+    static let accentSoft = dynamic(light: 0xDDEDE9, dark: 0x2A4545)
+    static let indigo = dynamic(light: 0x245678, dark: 0x9CD7FA)
+    static let indigoSoft = dynamic(light: 0xDFECF2, dark: 0x244455)
+    static let warm = dynamic(light: 0x834112, dark: 0xFFC187)
+    static let warmSoft = dynamic(light: 0xFFE6C3, dark: 0x493222)
+    static let sun = dynamic(light: 0xB9673E, dark: 0xD7AA8B)
+    static let danger = dynamic(light: 0x9C3631, dark: 0xF4B2A8)
+    static let dangerFill = dynamic(light: 0xB42530, dark: 0xB32A34)
+    static let dangerSoft = dynamic(light: 0xF6E5E2, dark: 0x4D292A)
+}
+
+/// Badges on photographs require their own contrast, regardless of the image.
+struct PhotoCornerMark: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 25, height: 25)
+            .background(.black.opacity(0.57), in: Circle())
+            .padding(6)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    /// Give the ring a thin paper gap so dark leaves, skies and interior shadows
+    /// cannot become part of the selection outline.
+    func printSelection(_ active: Bool, radius: CGFloat = 11) -> some View {
+        overlay {
+            if active {
+                RoundedRectangle(cornerRadius: radius + 3.5)
+                    .inset(by: -3.5).strokeBorder(KachaPalette.elevated, lineWidth: 3.5)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: radius + 4).inset(by: -4)
+                            .strokeBorder(KachaPalette.accent, lineWidth: 2)
+                    }
+                    .allowsHitTesting(false)
+            }
+        }
+    }
 }
 
 /// Calibrated Taptic Engine cues for crisp, non-fatiguing feedback during sorting.
@@ -157,9 +194,9 @@ struct KachaButtonStyle: ButtonStyle {
             .padding(.horizontal, 16).padding(.vertical, 11)
             .frame(minHeight: 48)
             .foregroundStyle(visuallyEnabled ? ink : KachaPalette.secondary)
-            .kachaControl(in: Capsule(), tint: visuallyEnabled ? fill : KachaPalette.surface,
+            .kachaControl(in: .rect(cornerRadius: 24), tint: visuallyEnabled ? fill : KachaPalette.surface,
                           interactive: isEnabled && !reduceMotion)
-            .contentShape(Capsule())
+            .contentShape(.rect(cornerRadius: 24))
             .opacity(configuration.isPressed ? 0.88 : 1)
     }
 }

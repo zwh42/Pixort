@@ -1,0 +1,45 @@
+<svg width="192" height="192" viewBox="96 96 832 832" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="Slide" x1="0%" y1="0%" x2="35%" y2="100%">
+      <stop offset="0%" stop-color="#9AB5B5"/>
+      <stop offset="25%" stop-color="#607779"/>
+      <stop offset="58%" stop-color="#9AB5B5"/>
+      <stop offset="100%" stop-color="#607779"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#Slide)" transform="rotate(-13 512 512)"><rect x="165" y="183" width="605" height="554" rx="104"/></g>
+  <defs>
+    <linearGradient id="Mist" x1="16%" y1="0%" x2="85%" y2="92%">
+      <stop offset="0%" stop-color="#819FA3"/>
+      <stop offset="61%" stop-color="#FAF7F0"/>
+      <stop offset="88%" stop-color="#E4EEEA"/>
+      <stop offset="100%" stop-color="#88ABA8"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#Mist)" transform="rotate(6 512 512)"><rect x="229" y="229" width="641" height="609" rx="111"/></g>
+  <defs>
+    <linearGradient id="Moon" x1="0%" y1="0%" x2="92%" y2="92%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="30%" stop-color="#FEF6E5"/>
+      <stop offset="73%" stop-color="#FFFEF9"/>
+      <stop offset="100%" stop-color="#FFF9E8"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#Moon)" transform="rotate(6 512 512)"><circle cx="419" cy="412" r="79"/></g>
+  <defs>
+    <linearGradient id="Far" x1="12%" y1="0%" x2="28%" y2="70%">
+      <stop offset="0%" stop-color="#9DBFBC"/>
+      <stop offset="41%" stop-color="#E4EEEA"/>
+      <stop offset="100%" stop-color="#DCEBE5"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#Far)" transform="rotate(6 512 512)"><path transform="translate(-9 -5)" d="M238 535 C351 473 476 660 636 589 L879 548 V732 C879 793.303 829.303 843 768 843 H349 C287.697 843 238 793.303 238 732 Z"/></g>
+  <defs>
+    <linearGradient id="Near" x1="52%" y1="0%" x2="100%" y2="118%">
+      <stop offset="0%" stop-color="#9DBFBC"/>
+      <stop offset="56%" stop-color="#3D595F"/>
+      <stop offset="100%" stop-color="#DCEBE5"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#Near)" transform="rotate(6 512 512)"><path transform="translate(-9 -5)" d="M238 690 C316 644 444 680 570 594 C685 515 754 399 879 400 V732 C879 793.303 829.303 843 768 843 H349 C287.697 843 238 793.303 238 732 Z"/></g>
+</svg>

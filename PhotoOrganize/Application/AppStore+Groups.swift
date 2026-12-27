@@ -50,6 +50,18 @@ extension AppStore {
         }
     }
 
+    struct ReviewGroupRevision: Equatable {
+        fileprivate let library: UInt64
+        fileprivate let sessionID: UUID?
+        fileprivate let partial: Bool
+    }
+
+    /// Covers the photo index, corrections, protected IDs, pending items, frozen
+    /// session and usable groups. Resolving a location must not restart this scan.
+    var reviewGroupRevision: ReviewGroupRevision {
+        ReviewGroupRevision(library: summaryRevision, sessionID: session?.id, partial: analysisPublishedPartial)
+    }
+
     /// One pass per review revision. No group scans in individual list cells.
     func reviewGroups(for ids: Set<String>) async -> [String: PhotoGroup] {
         guard !ids.isEmpty else { return [:] }

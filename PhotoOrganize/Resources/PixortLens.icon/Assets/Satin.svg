@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="satin" x1="0%" y1="36%" x2="100%" y2="41%">
+      <stop offset="0%" stop-color="#746B69" stop-opacity="0.25"/>
+      <stop offset="8%" stop-color="#FFEADA" stop-opacity="0.22"/>
+      <stop offset="24%" stop-color="#F4EFED" stop-opacity="0.15"/>
+      <stop offset="41%" stop-color="#837E80" stop-opacity="0.08"/>
+      <stop offset="58%" stop-color="#DDD2D1" stop-opacity="0.13"/>
+      <stop offset="78%" stop-color="#E5DBD7" stop-opacity="0.18"/>
+      <stop offset="94%" stop-color="#948D92" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#756F6F" stop-opacity="0.30"/>
+    </linearGradient>
+    <radialGradient id="shade" cx="48%" cy="57%" r="47%">
+      <stop offset="0%" stop-color="#2B1A16" stop-opacity="0"/>
+      <stop offset="56%" stop-color="#2E2220" stop-opacity="0.04"/>
+      <stop offset="74%" stop-color="#4D3E3E" stop-opacity="0.28"/>
+      <stop offset="84%" stop-color="#554642" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#463938" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="0" fill="url(#satin)"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="0" fill="url(#shade)"/>
+</svg>

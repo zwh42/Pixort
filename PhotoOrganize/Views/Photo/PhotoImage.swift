@@ -39,6 +39,7 @@ struct PhotoImage: View {
     var allowNetwork = false
     var thumbnailSize: CGFloat? = nil
     var tracksViewing = false
+    var printCorners: CGFloat = 0
     var onPreview: ((String, Bool) -> Void)? = nil
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppStore.self) private var store
@@ -60,14 +61,13 @@ struct PhotoImage: View {
                 if photo.demoResource == nil && !store.hasPhoto(photo.id) {
                     Text(L("照片当前无法访问")).font(.caption).foregroundStyle(.secondary)
                 } else if photo.demoResource?.hasPrefix("demo-") == true {
-                    DemoScreenshot(ticket: photo.demoResource == "demo-ticket")
-                } else if photo.demoResource == "artwork-sunrise" {
-                    LakePostcard()
+                    DemoScreenshot(ticket: photo.demoResource == "demo-ticket", fit: fit, cornerRadius: printCorners)
                 } else if let resource = photo.demoResource {
-                    DemoArtwork(resource: resource)
+                    Image(resource).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
+                        .clipShape(.rect(cornerRadius: printCorners))
                 } else if let image, loadedPhotoID == photo.id {
-                    Image(uiImage: image).resizable()
-                        .aspectRatio(contentMode: fit ? .fit : .fill)
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
+                        .clipShape(.rect(cornerRadius: printCorners))
                 } else {
                     VStack(spacing: 8) {
                         if loading || loadedPhotoID != photo.id { ProgressView() }

@@ -16,7 +16,7 @@ extension AppStore {
         reconcileAnalysisAfterProtectionChange(photo.id)
         scheduleAutomaticAnalysis()
         pickAmbientFeaturedPhotoIfNeeded()
-        notice = "已收藏并保护，可在高级功能中查看"
+        notice = "已加入图甄保护，不会更改系统收藏"
         Task { await cleanPreviewCache() }
         return true
     }

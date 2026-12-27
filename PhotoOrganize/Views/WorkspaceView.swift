@@ -1,73 +1,150 @@
 import SwiftUI
 
+/// Keep the three hit areas in the same place while the review count changes.
+/// The center button opens review and never sends a deletion request.
 struct SwipeActionBar: View {
     let isHome: Bool
     let pendingCount: Int
     let choose: (PhotoDecision) -> Void
     let finish: () -> Void
     var canDelete = true
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var centerTitle: String {
+        if !isHome { return L("取消") }
+        return pendingCount == 0 ? L("结束本轮") : L("复核")
+    }
 
     var body: some View {
-        let side: CGFloat = isHome ? 64 : 58
-        GlassEffectContainer(spacing: 4) {
-            HStack(spacing: 18) {
-                Button { choose(.delete) } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 23, weight: .medium))
-                        .foregroundStyle(KachaPalette.danger)
-                        .frame(width: side, height: side)
-                        .kachaControl(in: Circle())
-                        .contentShape(Circle())
-                }
-                .disabled(!canDelete)
-                .accessibilityLabel(L("标为待删"))
-                .accessibilityHint(L("加入待删清单，复核后才会删除"))
-                .accessibilityIdentifier(isHome ? "home.mark" : "swipe.delete")
-
-                Spacer(minLength: 0)
-                Button(action: finish) {
-                    Image(systemName: isHome ? "checkmark.circle" : "xmark")
-                        .font(.system(size: 25, weight: .medium))
-                        .foregroundStyle(KachaPalette.warm)
-                        .frame(width: side, height: side)
-                        .kachaControl(in: Circle(), tint: isHome ? KachaPalette.warmSoft : nil)
-                        .contentShape(Circle())
-                }
-                .accessibilityLabel(isHome ? L("完成本次整理") : L("取消"))
-                .accessibilityValue(isHome ? L("待删清单 %@ 项", String(pendingCount)) : "")
-                .accessibilityHint(isHome ? L("先复核本次待删照片，未看的照片保持不变") : "")
-                .accessibilityIdentifier(isHome ? "home.done" : "swipe.done")
-
-                Spacer(minLength: 0)
-                Button { choose(.keep) } label: {
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(KachaPalette.onAccent)
-                        .frame(width: side, height: side)
-                        .kachaControl(in: Circle(), tint: KachaPalette.actionFill)
-                        .contentShape(Circle())
-                }
-                .accessibilityLabel(L("保留"))
-                .accessibilityHint(L("保留在相册中"))
-                .accessibilityIdentifier(isHome ? "home.keep" : "swipe.keep")
+        HStack(spacing: 10) {
+            Button { choose(.delete) } label: {
+                choiceLabel("trash", L("待删"))
+                    .foregroundStyle(KachaPalette.danger)
+                    .background(KachaPalette.dangerSoft, in: Capsule())
+                    .contentShape(Capsule())
             }
+            .disabled(!canDelete)
+            .opacity(canDelete ? 1 : 0.55)
+            .accessibilityLabel(L("标为待删"))
+            .accessibilityHint(L("加入待删清单，复核后才会删除"))
+            .accessibilityIdentifier(isHome ? "home.mark" : "swipe.delete")
+
+            Button(action: finish) {
+                HStack(spacing: 6) {
+                    Text(centerTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.78)
+                    if isHome && pendingCount > 0 {
+                        Text(pendingCount.formatted(.number.locale(AppLanguage.shared.locale)))
+                            .font(.footnote.bold().monospacedDigit())
+                            .contentTransition(.numericText())
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .foregroundStyle(KachaPalette.danger)
+                    }
+                }
+                .padding(.horizontal, 5)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .foregroundStyle(KachaPalette.ink)
+                .kachaControl(in: Capsule())
+                .contentShape(Capsule())
+            }
+            .accessibilityLabel(!isHome ? L("取消") : pendingCount > 0 ? L("查看待删清单") : L("完成本次整理"))
+            .accessibilityValue(isHome ? L("待删清单 %@ 项", String(pendingCount)) : "")
+            .accessibilityHint(isHome ? L("先复核本次待删照片，未看的照片保持不变") : "")
+            .accessibilityIdentifier(isHome ? "home.done" : "swipe.done")
+
+            Button { choose(.keep) } label: {
+                choiceLabel("checkmark", L("保留"))
+                    .foregroundStyle(KachaPalette.onAccent)
+                    .background(KachaPalette.actionFill, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .accessibilityLabel(L("保留"))
+            .accessibilityHint(L("保留在相册中"))
+            .accessibilityIdentifier(isHome ? "home.keep" : "swipe.keep")
         }
-        .frame(maxWidth: 310)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .buttonStyle(KachaPressStyle())
-        // Glass composites above its children. Keep the badge above that surface.
-        .overlay {
-            if pendingCount > 0 {
-                Text(String(pendingCount))
-                    .font(.system(size: 12, weight: .bold)).monospacedDigit()
-                    .padding(.horizontal, 6).frame(minWidth: 22, minHeight: 22)
-                    .foregroundStyle(.white)
-                    .background(KachaPalette.dangerFill, in: Capsule())
-                    .overlay { Capsule().strokeBorder(KachaPalette.elevated, lineWidth: 1) }
-                    .offset(x: 23, y: -22)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+    }
+
+    private func choiceLabel(_ symbol: String, _ title: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            if !typeSize.isAccessibilitySize {
+                Label(title, systemImage: symbol).fixedSize()
             }
+            Text(title).fixedSize()
+            Image(systemName: symbol).font(.title3.bold())
         }
+        .font(.body.weight(.semibold)).padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, minHeight: 54)
+    }
+}
+
+/// Separate system favorites (heart) from Pixort protection (shield).
+struct PrintCaption: View {
+    let photo: PhotoItem
+    let protect: () -> Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var secondaryLine: String {
+        var parts: [String] = []
+        if let date = photo.createdAt {
+            parts.append(date.formatted(.dateTime.weekday(.abbreviated).hour().minute().locale(AppLanguage.shared.locale)))
+        }
+        if let city = photo.place?.names.first(where: { $0.level == .city })?.title {
+            parts.append(city)
+        }
+        if photo.isLive || photo.isVideo || photo.isScreenshot { parts.append(photo.subtitle) }
+        return parts.joined(separator: "  ·  ")
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 7) {
+                    Text(photo.createdAt.map { LDate($0) } ?? L("日期未知"))
+                        .font(.system(.headline, design: .rounded, weight: .semibold))
+                        .foregroundStyle(KachaPalette.ink).monospacedDigit()
+                        .accessibilityIdentifier("home.captureDate")
+                    if photo.isFavorite {
+                        Image(systemName: "heart.fill")
+                            .font(.footnote).foregroundStyle(KachaPalette.danger)
+                            .accessibilityLabel(L("系统已收藏"))
+                            .accessibilityIdentifier("home.systemFavorite")
+                    }
+                }
+                let line = secondaryLine
+                if !line.isEmpty {
+                    Text(line)
+                        .font(.footnote).monospacedDigit()
+                        .foregroundStyle(KachaPalette.secondary)
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            Button {
+                if protect() { KachaHaptics.success() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "shield")
+                    if !typeSize.isAccessibilitySize {
+                        Text(L("保护")).font(.subheadline.weight(.medium))
+                    }
+                }
+                .font(.body.weight(.medium))
+                .padding(.horizontal, 10)
+                .frame(minWidth: 44, minHeight: 44)
+                .foregroundStyle(KachaPalette.accent)
+                .contentShape(Capsule())
+            }
+            .fixedSize()
+            .buttonStyle(KachaPressStyle())
+            .accessibilityLabel(L("保护照片"))
+            .accessibilityHint(L("以后不再参与清理，只能从首页受保护照片中解除"))
+            .accessibilityIdentifier("home.protect")
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .frame(minHeight: 50)
     }
 }
 
@@ -78,8 +155,8 @@ struct SwipePhotoCard<PhotoContent: View>: View {
     let next: PhotoItem?
     let decision: PhotoDecision?
     var reduceMotion = false
-    var protectID = "swipe.protect"
-    var protect: (() -> Bool)? = nil
+    var canRemove = true
+    var canKeep = true
     var onLater: (() -> Void)? = nil
     let choose: (PhotoDecision) -> Bool
     let detail: () -> Void
@@ -97,19 +174,20 @@ struct SwipePhotoCard<PhotoContent: View>: View {
             let horizontalProgress = min(1, abs(drag) / max(1, geometry.size.width * 0.55))
             let laterProgress = min(1, max(0, -verticalDrag) / 85)
             let progress = max(horizontalProgress, laterProgress)
-            let cardShape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+            let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
             ZStack {
                 // A loaded image keeps its identity when promoted from the
                 // back to the front. Separate image slots would load it again.
                 ForEach([photo] + (next.map { [$0] } ?? [])) { item in
                     let isCurrent = item.id == photo.id
-                    let activeStampOpacity = isCurrent ? min(1, abs(drag) / 64) : 0
+                    let permitted = drag < 0 ? canRemove : canKeep
+                    let activeStampOpacity = isCurrent && permitted && abs(drag) > 6 ? min(1, abs(drag) / 56) : 0
                     let activeLaterOpacity = isCurrent && onLater != nil ? laterProgress : 0
                     image(item)
                         .background(KachaPalette.elevated)
                         .clipShape(cardShape)
                         .overlay {
-                            if isCurrent && abs(drag) > 12 {
+                            if isCurrent && permitted && abs(drag) > 12 {
                                 cardShape.strokeBorder(
                                     (drag >= 0 ? KachaPalette.accent : KachaPalette.danger)
                                         .opacity(min(0.85, Double(abs(drag) / 96))), lineWidth: 2
@@ -120,7 +198,7 @@ struct SwipePhotoCard<PhotoContent: View>: View {
                         }
                         .overlay(alignment: drag >= 0 ? .topLeading : .topTrailing) {
                             HStack(spacing: 5) {
-                                Image(systemName: drag >= 0 ? "checkmark" : "xmark")
+                                Image(systemName: drag >= 0 ? "checkmark" : "trash")
                                     .font(.subheadline.weight(.bold))
                                 Text(drag >= 0 ? L("保留") : L("待删"))
                                     .font(.subheadline.weight(.bold))
@@ -148,23 +226,21 @@ struct SwipePhotoCard<PhotoContent: View>: View {
                         .contentShape(Rectangle())
                         .onTapGesture { if isCurrent { detail() } }
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(item.subtitle)
+                        .accessibilityLabel([item.subtitle, item.isFavorite ? L("系统已收藏") : nil]
+                            .compactMap { $0 }.joined(separator: ", "))
                         .accessibilityAddTraits(.isButton)
                         .accessibilityIdentifier(isCurrent ? "workspace.currentPhoto" : "workspace.nextPhoto")
-                        .accessibilityHint(onLater == nil ? L("左滑待删，右滑保留，轻点查看详情") : L("左滑待删，右滑保留，上滑稍后再看，轻点查看详情"))
-                        .overlay(alignment: .topTrailing) {
-                            if isCurrent, let protect {
-                                protectButton(protect)
-                                    .padding(10)
-                                    .opacity(1 - activeStampOpacity)
-                                    .allowsHitTesting(drag == 0 && verticalDrag == 0 && decision == nil)
-                            }
+                        .accessibilityHint(gestureHint)
+                        .accessibilityActions {
+                            if canRemove { Button(L("标为待删")) { _ = choose(.delete) } }
+                            if canKeep { Button(L("保留")) { _ = choose(.keep) } }
+                            if let onLater { Button(L("稍后再看"), action: onLater) }
                         }
-                        .scaleEffect(isCurrent || reduceMotion ? 1 : 0.955 + progress * 0.045)
-                        .shadow(color: KachaPalette.shadow, radius: 5, y: 2)
+                        .scaleEffect(isCurrent || reduceMotion ? 1 : 0.95 + progress * 0.05)
+                        .overlay { cardShape.strokeBorder(KachaPalette.hairline, lineWidth: 0.5).allowsHitTesting(false) }
                         .rotationEffect(.degrees(!isCurrent || reduceMotion ? 0 : Double(drag / max(1, geometry.size.width)) * 12), anchor: .bottom)
                         .offset(x: isCurrent ? drag : 0,
-                                y: isCurrent ? verticalDrag : (reduceMotion ? 0 : 6 * (1 - progress)))
+                                y: isCurrent ? verticalDrag : 0)
                         .opacity(isCurrent && departing && reduceMotion ? 0 : 1)
                         .highPriorityGesture(DragGesture(minimumDistance: 14, coordinateSpace: .global)
                             .onChanged { value in
@@ -172,7 +248,7 @@ struct SwipePhotoCard<PhotoContent: View>: View {
                                 if abs(value.translation.width) > abs(value.translation.height) {
                                     verticalDrag = 0
                                     drag = value.translation.width
-                                    let pastThreshold = abs(drag) > 75
+                                    let pastThreshold = (drag < 0 ? canRemove : canKeep) && abs(drag) > 75
                                     if pastThreshold != crossedThreshold {
                                         crossedThreshold = pastThreshold
                                         if pastThreshold { KachaHaptics.detent() }
@@ -185,6 +261,10 @@ struct SwipePhotoCard<PhotoContent: View>: View {
                                         crossedThreshold = pastUp
                                         if pastUp { KachaHaptics.detent() }
                                     }
+                                } else {
+                                    crossedThreshold = false
+                                    drag = 0
+                                    verticalDrag = 0
                                 }
                             }
                             .onEnded { value in
@@ -247,22 +327,11 @@ struct SwipePhotoCard<PhotoContent: View>: View {
         }
     }
 
-    private func protectButton(_ protect: @escaping () -> Bool) -> some View {
-        Button {
-            guard decision == nil, !departing, drag == 0, verticalDrag == 0 else { return }
-            if protect() { KachaHaptics.success() }
-        } label: {
-            Image(systemName: "heart")
-                .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(KachaPalette.danger)
-                .frame(width: 46, height: 46)
-                .kachaControl(in: Circle(), tint: KachaPalette.elevated.opacity(0.88))
-                .contentShape(Circle())
-        }
-        .buttonStyle(KachaPressStyle())
-        .accessibilityLabel(L("收藏并保护"))
-        .accessibilityHint(L("以后不再参与清理，只能从首页受保护照片中解除"))
-        .accessibilityIdentifier(protectID)
+    private var gestureHint: String {
+        if !canKeep { return L("向左滑，或者点下方的待删按钮。") }
+        if !canRemove { return L("系统暂不允许删除") }
+        return onLater == nil ? L("左滑待删，右滑保留，轻点查看详情") :
+            L("左滑待删，右滑保留，上滑稍后再看，轻点查看详情")
     }
 
     private func resetMotion() {

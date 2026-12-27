@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="coat" x1="18%" y1="7%" x2="80%" y2="101%">
+      <stop offset="0%" stop-color="#FFF6EB"/>
+      <stop offset="29%" stop-color="#FAEAE3"/>
+      <stop offset="62%" stop-color="#F1DED6"/>
+      <stop offset="83%" stop-color="#E9CCC1"/>
+      <stop offset="100%" stop-color="#F9E9DF"/>
+    </linearGradient>
+    <radialGradient id="light" cx="76%" cy="30%" r="69%">
+      <stop offset="0%" stop-color="#FFF9EA" stop-opacity="0.82"/>
+      <stop offset="50%" stop-color="#FFFAF1" stop-opacity="0.01"/>
+      <stop offset="99%" stop-color="#FFE4D7" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#coat)" d="M116 371 C190 240 354 210 473 213 C640 213 770 205 872 309 C964 399 958 535 958 668 C958 827 889 922 762 929 C743.1 931.1 678.51 932.32 599.43 933.03 Q259 924 70.14 746.87 C68 729.77 67 712.06 67 694 C67 579 52 495 116 371 Z"/>
+  <path fill="url(#light)" d="M116 371 C190 240 354 210 473 213 C640 213 770 205 872 309 C964 399 958 535 958 668 C958 827 889 922 762 929 C743.1 931.1 678.51 932.32 599.43 933.03 Q259 924 70.14 746.87 C68 729.77 67 712.06 67 694 C67 579 52 495 116 371 Z"/>
+</svg>

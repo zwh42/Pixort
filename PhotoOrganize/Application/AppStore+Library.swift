@@ -2,6 +2,13 @@ import Photos
 import UIKit
 
 extension AppStore {
+    var hasLimitedPhotoAccess: Bool { source == .system && permission == .limited }
+
+    func editPhotoAccess(from controller: UIViewController) {
+        guard hasLimitedPhotoAccess, !deleting, !filing else { return }
+        library.presentLimitedPicker(from: controller)
+    }
+
     func loadDemo() {
         analysisSnapshot = nil
         analysisIsCurrent = true
@@ -23,13 +30,18 @@ extension AppStore {
         pickAmbientFeaturedPhotoIfNeeded()
     }
 
-    /// Permission is requested once on entry; reactivation only refreshes the current source.
-    func start() async {
+    /// Do not request library access until the user chooses to open Photos.
+    /// Returning users can go straight to their last card.
+    func start(requestingAccess: Bool = false) async {
         guard !hasStarted, UIApplication.shared.applicationState != .background else { return }
+        if source == .system {
+            permission = library.authorization
+            guard requestingAccess || permission != .notDetermined else { return }
+        }
         hasStarted = true
         starting = true
         defer { starting = false }
-        if source == .system { permission = await library.requestAccess() }
+        if source == .system, permission == .notDetermined { permission = await library.requestAccess() }
         await refresh()
     }
 
@@ -182,8 +194,12 @@ extension AppStore {
     func scheduleLibraryRefresh() {
         guard source == .system else { return }
         albumRefresh?.cancel()
+        // The picker can revoke a photo that is still on screen. Reconcile
+        // promptly, retaining the longer debounce during ongoing library work.
+        let delay: Duration = hasLimitedPhotoAccess && !filing && !loading && !deleting
+            ? .milliseconds(120) : .milliseconds(1200)
         albumRefresh = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(1200))
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self, source == .system else { return }
             if filing || loading || deleting { scheduleLibraryRefresh(); return }
             albumRefresh = nil

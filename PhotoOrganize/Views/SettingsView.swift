@@ -58,6 +58,7 @@ struct SettingsView: View {
 
 private struct SettingsBackdropSection: View {
     @Environment(AppStore.self) private var store
+    @Environment(AppIconSelection.self) private var icons
     @Binding var appearanceRaw: String
     let onPickBackdrop: () -> Void
 
@@ -69,6 +70,18 @@ private struct SettingsBackdropSection: View {
                 }
             }
             .accessibilityIdentifier("settings.appearance")
+            NavigationLink {
+                IconPickerView()
+            } label: {
+                LabeledContent(L("App 图标")) {
+                    HStack(spacing: 8) {
+                        Text(icons.current.title)
+                        Image(icons.current.sample).resizable().frame(width: 30, height: 30)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .accessibilityIdentifier("settings.icons")
             Toggle(L("照片氛围背景"), isOn: Binding(
                 get: { store.photoBackdropEnabled },
                 set: { enabled in
@@ -112,6 +125,9 @@ private struct SettingsSourceSection: View {
         Section(L("照片来源")) {
             Text(store.source.title)
             Button(L("刷新照片")) { Task { await store.refresh() } }
+            if store.hasLimitedPhotoAccess {
+                LimitedPhotoSelectionButton { Text(L("调整可访问的照片")) }
+            }
             Button(L("管理照片访问权限")) {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
             }
@@ -127,11 +143,18 @@ private struct SettingsSourceSection: View {
 
 private struct SettingsAboutSection: View {
     @Environment(SupportInformation.self) private var support
+    @Environment(AppIconSelection.self) private var icons
 
     var body: some View {
         Section(L("关于 Pixort")) {
-            Text(L("照片留在本机，删除前由你确认。")).font(.subheadline).foregroundStyle(KachaPalette.secondary)
-            Text(L("版本 %@", ReleaseConfiguration.version)).font(.footnote).foregroundStyle(KachaPalette.secondary)
+            HStack(spacing: 15) {
+                Image(icons.current.sample).resizable().scaledToFit().frame(width: 54, height: 54)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L("版本 %@", ReleaseConfiguration.version)).font(.subheadline.weight(.semibold))
+                    Text(L("照片留在本机，删除前由你确认。")).font(.footnote).foregroundStyle(KachaPalette.secondary)
+                }
+            }.padding(.vertical, 6)
             NavigationLink { PrivacyPolicyView() } label: { Text(L("隐私政策")) }
                 .accessibilityIdentifier("settings.privacy")
             NavigationLink {

@@ -858,6 +858,53 @@ final class AutomaticPhotoAnalysisTests: XCTestCase {
 import SwiftUI
 import UIKit
 
+final class PhotoViewportTests: XCTestCase {
+    @MainActor func testInAppMarkKeepsASmallSquareRasterFallback() throws {
+        // The viewBox is deliberately larger than the nominal size. Otherwise
+        // the asset catalog also rasterizes 2496px copies of this toolbar mark.
+        let size = try XCTUnwrap(UIImage(named: "PrintMark")).size
+        XCTAssertEqual(size.width, size.height)
+        XCTAssertGreaterThan(size.width, 0)
+        XCTAssertLessThanOrEqual(size.width, 256)
+    }
+
+    @MainActor func testDemoPhotoDimensionsMatchBundledArt() throws {
+        var resources = Set<String>()
+        for photo in DemoLibrary.photos where !photo.isScreenshot {
+            let resource = try XCTUnwrap(photo.demoResource)
+            let pixels = try XCTUnwrap(UIImage(named: resource)?.cgImage)
+            XCTAssertEqual(photo.pixelWidth, pixels.width, resource)
+            XCTAssertEqual(photo.pixelHeight, pixels.height, resource)
+            resources.insert(resource)
+        }
+        XCTAssertEqual(resources.count, 7)
+    }
+
+    func testLetterboxingDoesNotBecomeEmptyScrollableSpace() {
+        let pane = PhotoViewport(size: CGSize(width: 400, height: 600), aspect: 2)
+        let point = CGSize(width: 2_000, height: -2_000)
+        XCTAssertEqual(pane.offset(for: pane.displacement(for: point, at: 2), at: 2),
+                       CGSize(width: 200, height: 0))
+        XCTAssertEqual(pane.offset(for: pane.displacement(for: point, at: 4), at: 4),
+                       CGSize(width: 600, height: -100))
+        XCTAssertEqual(pane.offset(for: point, at: 1), .zero)
+    }
+
+    func testZoomAnchorStaysUnderFingersAndShrinkClampsBothPanes() {
+        let size = CGSize(width: 400, height: 400)
+        let pane = PhotoViewport(size: size, aspect: 1)
+        let offset = pane.zoom(around: CGPoint(x: 300, y: 80), from: 1, to: 2, displacement: .zero)
+        XCTAssertEqual(pane.offset(for: offset, at: 2), CGSize(width: -100, height: 120))
+        let linked = PhotoViewport(size: size, aspect: 4)
+        XCTAssertEqual(linked.offset(for: offset, at: 2), CGSize(width: -100, height: 0))
+        let reduced = pane.zoom(around: CGPoint(x: 1, y: 399), from: 2, to: 1.1, displacement: offset)
+        let actual = pane.offset(for: reduced, at: 1.1)
+        XCTAssertLessThanOrEqual(abs(actual.height), 20.001)
+        XCTAssertLessThanOrEqual(abs(actual.width), 20.001)
+        XCTAssertEqual(pane.offset(for: reduced, at: 1), .zero)
+    }
+}
+
 @MainActor private final class SwipeContinuityFixture: ObservableObject {
     let photos = (0..<3).map { PhotoItem(id: "continuity-\($0)") }
     @Published var index = 0

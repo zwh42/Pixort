@@ -1,0 +1,11 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="Slide" x1="0%" y1="0%" x2="35%" y2="100%">
+      <stop offset="0%" stop-color="#A2BCBA"/>
+      <stop offset="25%" stop-color="#69868B"/>
+      <stop offset="58%" stop-color="#A2BCBA"/>
+      <stop offset="100%" stop-color="#69868B"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#Slide)" transform="rotate(-13 512 512)"><rect x="165" y="183" width="605" height="554" rx="104"/></g>
+</svg>

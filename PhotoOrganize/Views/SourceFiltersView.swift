@@ -197,6 +197,7 @@ struct SourceTaggingView: View {
     let photos: [PhotoItem]
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selected: Set<String> = []
     @State private var proposedTag: SourceTag?
     @State private var confirming = false
@@ -216,25 +217,31 @@ struct SourceTaggingView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(L("这里只修改来源标签，不选择删除，也不改动照片。"))
                         .font(.footnote).foregroundStyle(KachaPalette.secondary)
-                    HStack {
-                        Button(L("选择当前范围")) { selected = Set(available.map(\.id)) }
-                        Spacer()
-                        Button(L("清空选择")) { selected = [] }
-                    }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))], spacing: 8) {
+                    (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                     : AnyLayout(HStackLayout(spacing: 10))) {
+                        Button { selected = Set(available.map(\.id)) } label: {
+                            Text(L("选择当前范围")).frame(minHeight: 44)
+                        }.disabled(available.isEmpty)
+                        if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                        Button { selected = [] } label: {
+                            Text(L("清空选择")).frame(minHeight: 44)
+                        }.disabled(allowed.isEmpty)
+                    }.font(.callout.weight(.medium))
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 126 : 90), spacing: 12)], spacing: 12) {
                         ForEach(available) { photo in
                             Button {
                                 if selected.contains(photo.id) { selected.remove(photo.id) } else { selected.insert(photo.id) }
                             } label: {
-                                PhotoImage(photo: photo).aspectRatio(1, contentMode: .fit)
+                                PhotoImage(photo: photo, thumbnailSize: 384)
+                                    .aspectRatio(1, contentMode: .fit)
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     .overlay(alignment: .bottomTrailing) {
-                                        Image(systemName: selected.contains(photo.id) ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(selected.contains(photo.id) ? KachaPalette.onAccent : .white,
-                                                             selected.contains(photo.id) ? KachaPalette.accent : .black.opacity(0.45))
-                                            .symbolRenderingMode(.palette).font(.title3).padding(6)
+                                        if selected.contains(photo.id) { PhotoCornerMark(symbol: "checkmark") }
                                     }
-                            }.buttonStyle(.plain).accessibilityLabel(L("选择照片 %@", photo.id))
+                                    .printSelection(selected.contains(photo.id), radius: 10)
+                            }.buttonStyle(.plain)
+                                .accessibilityLabel(L("选择照片 %@", photo.createdAt.map { LDate($0) } ?? photo.subtitle))
+                                .accessibilityIdentifier("tagging.photo.\(photo.id)")
                                 .accessibilityAddTraits(selected.contains(photo.id) ? .isSelected : [])
                         }
                     }
@@ -250,8 +257,14 @@ struct SourceTaggingView: View {
                         Button(tag.title) { proposedTag = tag; confirming = true }
                     }
                     Button(L("清除来源标签")) { proposedTag = nil; confirming = true }
-                } label: { Text(L("标记已选 %@ 项", String(allowed.count))).frame(maxWidth: .infinity, minHeight: 44) }
-                    .disabled(allowed.isEmpty).padding().kachaDock()
+                } label: {
+                    Label(L("标记已选 %@ 项", String(allowed.count)), systemImage: "tag")
+                        .font(.headline).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .foregroundStyle(allowed.isEmpty ? KachaPalette.secondary : KachaPalette.onAccent)
+                        .background(allowed.isEmpty ? KachaPalette.surface : KachaPalette.accent, in: RoundedRectangle(cornerRadius: 18))
+                }
+                    .disabled(allowed.isEmpty).padding(.horizontal, 16).padding(.vertical, 10).kachaDock()
                     .accessibilityIdentifier("tagging.apply")
             }
             .alert(L("更新 %@ 项来源标签？", String(allowed.count)), isPresented: $confirming) {

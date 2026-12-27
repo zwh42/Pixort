@@ -17,6 +17,11 @@ extension AppStore {
     /// Planning may touch every asset. Only publish if the input is still current.
     func startRound(_ task: SavedRound, seed: UInt64 = .random(in: .min ... .max), now: Date = Date()) async -> Bool {
         guard allowTaskMutation(), source == task.source else { return false }
+        // A pin can outlive the permission under which it was saved.
+        if hasLimitedPhotoAccess && task.scope.unfiledOnly == true {
+            notice = "仅能访问部分照片，无法确定哪些照片未归入相册。"
+            return false
+        }
         let revision = scopeRevision, previous = session?.id
         let input = scopePreviewInput(preset: task.preset)
         let worker = Task.detached(priority: .userInitiated) {
@@ -101,7 +106,7 @@ extension AppStore {
         }.map { $0.photo.id })
     }
 
-    func favoriteIDs(in ids: [String]) -> Set<String> {
+    func favoriteIDs(in ids: some Sequence<String>) -> Set<String> {
         Set(ids.filter { photoIndex[$0]?.isFavorite == true && !isProtected($0) })
     }
 
@@ -114,8 +119,8 @@ extension AppStore {
     /// Only an explicit Done releases an exhausted pool.
     func finishSwipeRun() -> Bool {
         guard allowTaskMutation(), swipeReviewIDs.isEmpty else { return false }
-        guard let current = session else { return true }
-        finishedKeeps = keptIDs(current)
+        guard let current = session else { finishedKeeps = []; return true }
+        finishedKeeps = keptIDs(current).filter { hasPhoto($0) && !isProtected($0) }
         if current.startedFromSwipeHome != true && !homeSwipeIDs(limit: 1).isEmpty { return true }
         session = nil
         guard save() else { session = current; return false }

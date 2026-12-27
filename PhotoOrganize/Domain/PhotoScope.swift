@@ -19,6 +19,12 @@ struct GeographicScope: Codable, Equatable, Sendable {
     }
 }
 
+enum PhotoDateOrder: String, Codable, CaseIterable, Sendable {
+    case newestFirst, oldestFirst
+
+    var title: String { self == .oldestFirst ? L("从旧到新") : L("从新到旧") }
+}
+
 struct PhotoScope: Codable, Equatable, Sendable {
     var category: PhotoCategory = .all
     var startDate: Date?
@@ -34,6 +40,8 @@ struct PhotoScope: Codable, Equatable, Sendable {
     var place: PhotoPlaceScope?
     /// Additional photo attributes. Location and camera share the existing filters.
     var infoKeys: [PhotoInfoField: Set<String>]?
+    /// Absent in old snapshots. Nil preserves the local-originals-first feed.
+    var dateOrder: PhotoDateOrder?
 
     func matchesAlbum(_ item: PhotoItem) -> Bool {
         // A nil membership is still indexing or unavailable under limited access.
@@ -120,5 +128,27 @@ struct PhotoScope: Codable, Equatable, Sendable {
         let kind: PhotoGroupKind = category == .duplicates ? .duplicate : .similar
         let groupedIDs = Set(groups.filter { $0.kind == kind && $0.memberIDs.filter(ids.contains).count >= 2 }.flatMap(\.memberIDs))
         return candidates.filter { groupedIDs.contains($0.id) }
+    }
+}
+
+/// Date shortcuts return inclusive local calendar days. No 24-hour arithmetic:
+/// DST, leap years and month boundaries are handled by the selected calendar.
+enum PhotoDateShortcut: String, CaseIterable, Sendable {
+    case lastWeek, lastThirtyDays, thisMonth, lastMonth, thisYear, lastYear
+
+    func dates(at now: Date, calendar: Calendar = .current) -> ClosedRange<Date>? {
+        let today = calendar.startOfDay(for: now)
+        switch self {
+        case .lastWeek, .lastThirtyDays:
+            guard let start = calendar.date(byAdding: .day, value: self == .lastWeek ? -6 : -29, to: today) else { return nil }
+            return start...today
+        case .thisMonth, .lastMonth, .thisYear, .lastYear:
+            let unit: Calendar.Component = self == .thisMonth || self == .lastMonth ? .month : .year
+            let offset = self == .lastMonth || self == .lastYear ? -1 : 0
+            guard let reference = calendar.date(byAdding: unit, value: offset, to: today),
+                  let period = calendar.dateInterval(of: unit, for: reference),
+                  let lastDay = calendar.date(byAdding: .day, value: -1, to: period.end) else { return nil }
+            return period.start...lastDay
+        }
     }
 }

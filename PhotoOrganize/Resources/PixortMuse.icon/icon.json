@@ -1,0 +1,225 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.77647,0.69804,0.80784,1",
+          "srgb:0.53725,0.4549,0.56078,1"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.31765,0.2549,0.37647,1",
+          "srgb:0.19608,0.17255,0.26275,1"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Amethyst lens",
+      "layers": [
+        {
+          "image-name": "Refraction.svg",
+          "name": "Refraction",
+          "glass": false
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.19
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.03
+      },
+      "lighting": "individual"
+    },
+    {
+      "name": "Porcelain mount",
+      "layers": [
+        {
+          "image-name": "Recess.svg",
+          "name": "Recess",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.1098,0.1098,0.1098,1",
+                  "srgb:0.32157,0.32157,0.32157,1"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "image-name": "Rim.svg",
+          "name": "Rim",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.90588,0.79216,0.73333,1",
+                  "srgb:0.67059,0.51765,0.50588,1"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.4
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.023
+      },
+      "lighting": "individual"
+    },
+    {
+      "name": "Wink",
+      "layers": [
+        {
+          "image-name": "Smile.svg",
+          "name": "Smile",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.30588,0.22353,0.29804,1",
+                  "srgb:0.4549,0.29804,0.34902,1"
+                ]
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.01569,0.01569,0.01569,1",
+                  "srgb:0.04706,0.04706,0.04706,1"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.1
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "lighting": "individual"
+    },
+    {
+      "name": "Archival paper",
+      "layers": [
+        {
+          "image-name": "Face.svg",
+          "name": "Face",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.92157,0.83529,0.78824,1",
+                  "srgb:0.74902,0.61961,0.61569,1"
+                ]
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:1,1,1,1",
+                  "srgb:0.8902,0.8902,0.8902,1"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "image-name": "Chin.svg",
+          "name": "Chin",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.95294,0.87059,0.81569,1",
+                  "srgb:0.71765,0.58824,0.6,1"
+                ]
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.97255,0.97255,0.97255,1",
+                  "srgb:0.58824,0.58824,0.58824,1"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "image-name": "Ears.svg",
+          "name": "Ears",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.91373,0.81176,0.72941,1",
+                  "srgb:0.74902,0.58039,0.55686,1"
+                ]
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.98824,0.98824,0.98824,1",
+                  "srgb:0.68235,0.68235,0.68235,1"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.34
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.035
+      },
+      "lighting": "individual"
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}

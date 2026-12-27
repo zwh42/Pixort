@@ -44,8 +44,8 @@ struct DayContextView: View {
             ?? items.firstIndex { $0.id == anchor.id } ?? 0
         let item = items[index]
         return VStack(spacing: 14) {
-            ZoomablePhotoStage(showsZoomControl: true) {
-                PhotoImage(photo: item, fit: true)
+            ZoomablePhotoStage(aspect: item.printAspectRatio, showsZoomControl: true) {
+                PhotoImage(photo: item, fit: true, printCorners: 18)
             }
             .id(item.id)
             .clipShape(.rect(cornerRadius: 20))
@@ -71,25 +71,25 @@ struct DayContextView: View {
                                     .clipShape(.rect(cornerRadius: 10))
                                     .overlay(alignment: .bottomLeading) {
                                         if photo.id == anchor.id {
-                                            Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.white)
-                                                .padding(5).background(.black.opacity(0.62), in: Circle()).padding(4)
+                                            PhotoCornerMark(symbol: "pin.fill")
+                                        } else if photo.isFavorite {
+                                            PhotoCornerMark(symbol: "heart.fill")
                                         }
                                     }
+                                    .printSelection(photo.id == item.id, radius: 10)
                                     .padding(3)
-                                    .overlay {
-                                        if photo.id == item.id {
-                                            RoundedRectangle(cornerRadius: 13).stroke(KachaPalette.accent, lineWidth: 2)
-                                        }
-                                    }
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel((photo.id == anchor.id ? L("当前照片") + " " : "") + LDate(photo.createdAt ?? date, time: true))
+                            .accessibilityLabel([photo.id == anchor.id ? L("当前照片") : nil,
+                                                 LDate(photo.createdAt ?? date, time: true),
+                                                 photo.isFavorite ? L("系统已收藏") : nil].compactMap { $0 }.joined(separator: ", "))
                             .accessibilityAddTraits(photo.id == item.id ? .isSelected : [])
                             .accessibilityIdentifier("day.photo.\(photo.id)")
                             .id(photo.id)
                         }
                     }.padding(.horizontal, 14)
                 }
+                .defaultScrollAnchor(.center, for: .alignment)
                 .frame(height: 88)
                 .onAppear { proxy.scrollTo(item.id, anchor: .center) }
             }

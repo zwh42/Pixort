@@ -6,7 +6,7 @@ struct ScopeCategoryCount: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        if category.isGroup, let status = store.groupAnalysisStatus {
+        if category.isGroup, !store.photos.isEmpty, let status = store.groupAnalysisStatus {
             if let count, count > 0, store.hasUsablePartialGroups {
                 Text(L("已发现 %@ 组", String(count)))
             } else {

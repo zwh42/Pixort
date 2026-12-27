@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="earL" x1="10%" y1="73%" x2="79%" y2="18%">
+      <stop offset="0%" stop-color="#CEAFA9"/>
+      <stop offset="40%" stop-color="#FCEADF"/>
+      <stop offset="68%" stop-color="#FFF8ED"/>
+      <stop offset="100%" stop-color="#DEC2B9"/>
+    </linearGradient>
+    <linearGradient id="earR" x1="18%" y1="23%" x2="93%" y2="70%">
+      <stop offset="0%" stop-color="#FFF7ED"/>
+      <stop offset="46%" stop-color="#F7E7DC"/>
+      <stop offset="75%" stop-color="#D8BAB4"/>
+      <stop offset="100%" stop-color="#FAE1D5"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#earL)" d="M118 371 C151 253 216 94 267 94 C309 94 383 165 437 226 L224 415 Z"/>
+  <path fill="url(#earR)" d="M568 228 C658 142 774 36 829 117 C879 189 905 288 930 418 L677 373 Z"/>
+</svg>

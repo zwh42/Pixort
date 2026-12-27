@@ -35,33 +35,75 @@ struct ReviewComparison: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var detail: PhotoItem?
+    @State private var linked = false
 
     var body: some View {
+        let ids = [current] + group.memberIDs.filter { $0 != current }
+        let photos = ids.compactMap { store.isProtected($0) ? nil : store.photo($0) }
         NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: 16) {
-                    ForEach([current] + group.memberIDs.filter { $0 != current }, id: \.self) { id in
-                        if let item = store.photo(id), !store.isProtected(id) {
-                            Button { detail = item } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack {
-                                        if id == current { Text(L("当前照片")).bold() }
-                                        Spacer()
-                                        Text(selected.contains(id) ? L("已选待删") :
-                                            store.history.record(id, source: store.source)?.status.title ?? L("未整理"))
-                                            .foregroundStyle(selected.contains(id) ? KachaPalette.danger : KachaPalette.secondary)
-                                    }
-                                    PhotoImage(photo: item, fit: true).frame(height: 230)
-                                    MediaFacts(photo: item)
-                                }.padding().kachaCard(cornerRadius: 20)
-                            }.buttonStyle(.plain)
-                        }
+            Group {
+                if !photos.contains(where: { $0.id == current }) || photos.count < 2 {
+                    ContentUnavailableView(L("照片当前无法访问"), systemImage: "photo.badge.exclamationmark")
+                } else if linked {
+                    LinkedComparison(photos: photos, suggestion: nil, selected: selected)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 12) {
+                            ForEach(photos) { item in
+                                comparisonCard(item)
+                            }
+                        }.padding(12)
                     }
-                }.padding()
+                }
             }
-            .navigationTitle(L("查看同组照片")).navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button(L("完成")) { dismiss() } }
+            .background(KachaAmbientBackdrop())
+            .navigationTitle(L("组内比较")).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if photos.count > 1 {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(linked ? L("列表") : L("联动对比")) { linked.toggle() }
+                            .accessibilityIdentifier("review.link")
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button(L("完成")) { dismiss() } }
+            }
             .sheet(item: $detail) { PhotoDetailView(photo: $0, protectedPreview: true) }
         }
+    }
+
+    private func comparisonCard(_ item: PhotoItem) -> some View {
+        let id = item.id
+        let marked = selected.contains(id)
+        return VStack(alignment: .leading, spacing: 10) {
+            Button { detail = item } label: {
+                PhotoImage(photo: item, fit: true, printCorners: 14)
+                    .frame(height: min(260, max(148, 328 / item.printAspectRatio)))
+                    .contentShape(Rectangle())
+                    .overlay(alignment: .topLeading) {
+                        if id == current {
+                            Text(L("当前照片")).font(.caption.weight(.medium)).padding(8)
+                                .background(.regularMaterial, in: Capsule()).padding(8)
+                        }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if item.isFavorite { PhotoCornerMark(symbol: "heart.fill") }
+                    }
+            }.buttonStyle(.plain).accessibilityHint(L("查看详情"))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(marked ? L("已选待删") : store.history.record(id, source: store.source)?.status.title ?? L("未整理"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(marked ? KachaPalette.danger : KachaPalette.accent)
+                    Spacer()
+                    if let time = item.createdAt {
+                        Text(time.formatted(.dateTime.hour().minute().second().locale(AppLanguage.shared.locale)))
+                            .font(.footnote).monospacedDigit()
+                    }
+                }
+                MediaFacts(photo: item)
+            }
+            .foregroundStyle(KachaPalette.secondary)
+            .padding(.horizontal, 9).padding(.bottom, 8)
+        }.padding(6).kachaCard(cornerRadius: 20)
     }
 }

@@ -182,6 +182,20 @@ struct RecoveryPromptGate {
 
 /// Bulk selection never promotes a “later” intention or includes an unavailable asset.
 enum ReviewSelection {
+    /// The index can point to the same group from all of its members. Warn
+    /// once per complete group and only for IDs eligible in this submission.
+    static func entireGroups(in related: [String: PhotoGroup], submitting ids: Set<String>) -> Set<String> {
+        guard ids.count > 1 else { return [] }
+        var visited = Set<String>()
+        var result = Set<String>()
+        for id in ids {
+            guard let group = related[id], visited.insert(group.id).inserted,
+                  group.memberIDs.count > 1, group.memberIDs.allSatisfy(ids.contains) else { continue }
+            result.insert(group.id)
+        }
+        return result
+    }
+
     /// Only the pending removal list is in scope. Inaccessible items stay on it.
     static func remainingCount(_ records: [PendingReview], submitting ids: Set<String>) -> Int {
         records.reduce(into: 0) { count, record in

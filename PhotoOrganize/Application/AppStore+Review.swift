@@ -123,10 +123,10 @@ extension AppStore {
         return commitReview(edit)
     }
 
-    func deferPhoto(_ photo: PhotoItem, reason: PendingReason) {
-        guard allowTaskMutation(), !isProtected(photo.id) else { return }
+    @discardableResult func deferPhoto(_ photo: PhotoItem, reason: PendingReason) -> Bool {
+        guard allowTaskMutation(), hasPhoto(photo.id), !isProtected(photo.id) else { return false }
         var edit = reviewTransaction
         edit.deferPhoto(photo, reason: reason)
-        commitReview(edit)
+        return commitReview(edit)
     }
 }

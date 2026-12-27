@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DeletionSummaryView: View {
+    @Environment(AppIconSelection.self) private var icons
     let summary: DeletionSummary
     let isDemo: Bool
     private var mediaCount: String {
@@ -21,13 +22,21 @@ struct DeletionSummaryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Image(systemName: "checkmark")
-                .font(.system(size: 25, weight: .semibold))
-                .foregroundStyle(KachaPalette.warm)
-                .frame(width: 60, height: 60)
-                .kachaControl(in: Circle(), tint: KachaPalette.warmSoft, interactive: false)
+            Image(icons.current.mark)
+                .resizable().scaledToFit()
+                .frame(width: 90, height: 90)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "checkmark")
+                        .font(.body.bold())
+                        .foregroundStyle(KachaPalette.onAccent)
+                        .frame(width: 32, height: 32)
+                        .background(KachaPalette.actionFill, in: Circle())
+                        .padding(3).background(KachaPalette.elevated, in: Circle())
+                        .dynamicTypeSize(...DynamicTypeSize.large)
+                }
+                .shadow(color: KachaPalette.shadow, radius: 6, y: 3)
                 .accessibilityHidden(true)
-                .padding(.bottom, 16)
+                .padding(.bottom, 14)
             Text(isDemo ? L("演示整理完成") : L("已确认删除"))
                 .font(.headline)
                 .foregroundStyle(KachaPalette.secondary)
@@ -39,12 +48,12 @@ struct DeletionSummaryView: View {
                 .monospacedDigit()
                 .padding(.top, 5)
                 .accessibilityIdentifier("review.result.count")
-            Divider().padding(.vertical, 22)
+            Divider().padding(.vertical, 18)
             Text(L("预计腾出空间"))
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(KachaPalette.secondary)
             Text(PhotoStorageEstimator.formatted(summary.estimatedBytes))
-                .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+                .font(.system(.title, design: .rounded, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(KachaPalette.accent)
                 .padding(.top, 4)
@@ -66,7 +75,7 @@ struct DeletionSummaryView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .font(.subheadline)
-            .padding(.top, 22)
+            .padding(.top, 18)
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
