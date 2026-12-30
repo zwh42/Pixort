@@ -1,10 +1,31 @@
 # 图甄图标和练习素材
 
-## 四款可编辑的新图标
+## 2026-12-31 · 水滴玻璃里的灯塔相册
+
+[浅色预览](../../PhotoOrganize/Resources/Assets.xcassets/AppIconPreview.imageset/Default.png) · [深色预览](../../PhotoOrganize/Resources/Assets.xcassets/AppIconPreview.imageset/Dark.png) · [Icon Composer 文档](../../PhotoOrganize/Resources/AppIcon.icon/)
+
+默认「灯塔」沿用原来的标识和名称。四个备用图标保持原样。下方 12 月 27 日的截图记录旧版蓝布相册。
+
+| 设计选择 | 考虑过的方案与取舍 |
+| --- | --- |
+| 封面沿用红白灯塔，改用粗线手绘，保留书脊、纸页和红书签 | 沿用旧版写实布纹和金属护角能表现装帧细节。手绘版省去这些纹理，让相册在小尺寸下仍有清楚的轮廓，也更贴近参考图。 |
+| 缩小相册，给冰蓝与薄荷绿的玻璃边缘留出空间 | 旧版大相册能展示更多封面细节。新版相册约占画布宽度的七成，左上高光与右下亮斑都能完整露出。 |
+| 将反光与插画分层，把绿色反光限制在边缘 | 仅靠系统外缘高光更易维护，但难以还原水滴的弧形反射。初稿的绿色反光覆盖了灯塔，收窄后保住了红白对比。额外的反光层是静态的，需要单独维护。 |
+
+[Beacon.png](../../PhotoOrganize/Resources/AppIcon.icon/Assets/Beacon.png) 是内置 imagegen 生成的透明前景，尺寸为 1254 × 1254。[Waterdrop.png](../../PhotoOrganize/Resources/AppIcon.icon/Assets/Waterdrop.png) 是独立绘制的 1024 × 1024 透明光效层。浅深底色与前景缩放由 Icon Composer 控制。
+
+<details>
+<summary>相册前景生成提示词</summary>
+
+Use case: logo-brand. Create one isolated foreground illustration for an iOS app icon, on genuine transparent background. Square canvas. Only one closed physical photo album. NO surrounding tile, no background or glass shell (will be added as a separate layer). Style: adorable, strikingly simple Japanese hand-inked 2D cartoon with lively slightly imperfect dark navy thick outlines, beautifully clear flat colors, minimal details. A flat sticker-like drawing without any sticker border. The small, chunky, almost square album is viewed nearly face-on from just slightly above so its cream page block is clearly visible along the bottom. Its top edge tilts 9 degrees counterclockwise (right corner raised), rounded ultramarine blue book spine on LEFT, a warm ivory white cover, a little vermilion-red ribbon bookmark peeking down from the pages. A single large square photograph mounted on the front fills most of the album cover with just a slim white margin, showing an extremely simple iconic red and white striped lighthouse on a tiny dark navy rock beside a deep blue sea wave under a bright sky-blue sky and a single butter-yellow sun. Bold readable few shapes, just one illustration, no tiny strokes, no textures, no words or letters. Give the cute nautical photo a playful hand-drawn style. The entire book has a solid outline. The design must read at 48 pixels. Let the complete album fill the square image with a tiny clear margin around all four sides. No cut off. No ground shadow. No extra objects. No text or watermark.
+
+</details>
+
+## 2026-12-27 · 四款可编辑的新图标
 
 [图标调研](ICON-RESEARCH.md) · [并排比较](images/choices.jpg) · [主屏与小尺寸](images/on-screen.jpg) · [外观打样](images/six-appearances.jpg) · [切换演示](media/icon-picker.jpg)
 
-「灯塔」由内置图像生成工具根据选定的蓝布相册方案制作，单独输出透明背景的 [1254 × 1254 前景插画](../../PhotoOrganize/Resources/AppIcon.icon/Assets/Beacon.png)。前景放在 Icon Composer 的独立图层，浅、深背景分别采用纯色 `#7A95BB` 和 `#374E71`。布纹、纸边、护角和灯塔是同一张插画的细节。系统生成投影、外缘与各类主屏外观。其余四个备选图标采用单独绘制的 SVG 图层。
+旧版「灯塔」由内置图像生成工具根据选定的蓝布相册方案制作，单独输出透明背景的 1254 × 1254 前景插画。前景放在 Icon Composer 的独立图层，浅、深背景分别采用纯色 `#7A95BB` 和 `#374E71`。布纹、纸边、护角和灯塔是同一张插画的细节。系统生成投影、外缘与各类主屏外观。其余四个备选图标采用单独绘制的 SVG 图层。
 
 | 文档 | 层次与识别细节 | iPhone SE 主屏，底栏中间 |
 | --- | --- | --- |

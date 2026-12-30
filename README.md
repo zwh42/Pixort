@@ -1,5 +1,7 @@
 # 图甄 / Pixort · iPhone 相册整理
 
+2026-12-31 **开发版 · 水滴玻璃相册。** 默认图标「灯塔」换成了玻璃里的一本手绘相册，四款备用图标保持原样。这次更新尚未提交 App Store。[浅色预览](PhotoOrganize/Resources/Assets.xcassets/AppIconPreview.imageset/Default.png) · [深色预览](PhotoOrganize/Resources/Assets.xcassets/AppIconPreview.imageset/Dark.png) · [图层与设计说明](docs/pixort-2026-12/ASSETS.md)
+
 2026-12-27 14:58（北京时间），**0.56（25）已提交 App Store 审核，获批后自动发布。** 这次提交替换了旧构建 24。提交时在售的是 0.55（19），iPhone 版覆盖已开通的 175 个国家和地区。[查看本次审核](https://appstoreconnect.apple.com/apps/6816000505/distribution/reviewsubmissions/details/609ccf5b-38a4-4303-9821-4ec7ff3b3009) · [App Store](https://apps.apple.com/cn/app/id6816000505)
 
 2026-12-27 **图甄 0.56（25）· 灯塔相册。** 新图标是一本蓝布相册，封面嵌着漫画风格的海边灯塔。在首页点「筛选与工具 → 设置 → App 图标」，或点欢迎页左上角的图甄标志，可预览「灯塔」「心迹」「银盐」「眨眨」「月岸」。点「使用」才会更换。
