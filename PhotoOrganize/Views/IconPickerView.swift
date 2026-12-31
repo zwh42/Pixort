@@ -30,7 +30,7 @@ struct IconPickerButton: View {
 private extension PixortIcon {
     var caption: String {
         switch self {
-        case .beacon: L("蓝布相册，封面是一座红白灯塔。")
+        case .beacon: L("玻璃里的手绘相册，封面是一座红白灯塔。")
         case .keepsake: L("一卷底片，弯成一颗心。")
         case .silver: L("银色机身，镜头里留着一束光。")
         case .wink: L("小猫眨一下眼，快门也响了一声。")
